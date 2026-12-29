@@ -44,12 +44,13 @@ final class MirrorPanel: NSPanel {
         if hasNotch && p.hideIcon {
             if let i = item { NSStatusBar.system.removeStatusItem(i); item = nil }
         } else if item == nil {
-            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)       // wide symbols need more than a square
             item?.button?.target = self
             item?.button?.action = #selector(clicked)
             item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        item?.button?.image = NSImage(systemSymbolName: p.barIcon, accessibilityDescription: "Eagle Mirror") ?? NSImage(systemSymbolName: "camera", accessibilityDescription: "Eagle Mirror")
+        let symbol = NSImage(systemSymbolName: p.barIcon, accessibilityDescription: "Eagle Mirror") ?? NSImage(systemSymbolName: "camera", accessibilityDescription: "Eagle Mirror")
+        item?.button?.image = symbol?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
         updateNotch(hasNotch)
 
         let policy: NSApplication.ActivationPolicy = p.dock ? .regular : .accessory
@@ -169,8 +170,9 @@ final class MirrorPanel: NSPanel {
         var origin: NSPoint
         if !p.window {
             let a = anchor ?? item?.button?.window?.frame ?? NSRect(x: area.maxX - size.width / 2, y: area.maxY, width: 0, height: 0)
-            let s = NSScreen.screens.first { $0.frame.intersects(a) } ?? screen
-            origin = NSPoint(x: min(max(a.midX - size.width / 2, s.frame.minX + 8), s.frame.maxX - size.width - 8), y: min(a.minY, s.frame.maxY) - size.height - 8)
+            let s = NSScreen.screens.first { $0.frame.intersects(a) } ?? screen, room = s.visibleFrame.insetBy(dx: 8, dy: 8)
+            let k = min(1, room.width / size.width, room.height / size.height); size.width *= k; size.height *= k
+            origin = NSPoint(x: min(max(a.midX - size.width / 2, room.minX), room.maxX - size.width), y: max(room.minY, min(a.minY - 8, room.maxY) - size.height))
         } else if p.manual, old.width > 100, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(old) }) {
             origin = old.origin
         } else {
