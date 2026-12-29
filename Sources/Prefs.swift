@@ -37,6 +37,24 @@ final class Prefs: ObservableObject {
     @AppStorage("barIcon") var barIcon = "person.crop.square"
     @AppStorage("dock") var dock = false
     @AppStorage("appIcon") var appIcon = 0
+
+    // MARK: Folders
+    // The App Store version is sandboxed: access to a chosen folder ends when the app quits unless a bookmark is kept.
+
+    func choose(_ url: URL, for key: String) {
+        UserDefaults.standard.set(url.path, forKey: key)
+        UserDefaults.standard.set(try? url.bookmarkData(options: .withSecurityScope), forKey: key + "Bookmark")
+    }
+    /// Call once at launch. Access is kept until the app quits.
+    func reopenFolders() {
+        for key in ["snapFolder", "movieFolder"] {
+            var stale = false
+            guard let data = UserDefaults.standard.data(forKey: key + "Bookmark"),
+                  let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale),
+                  url.startAccessingSecurityScopedResource() else { continue }
+            if stale || url.path != UserDefaults.standard.string(forKey: key) { choose(url, for: key) }    // moved or renamed
+        }
+    }
 }
 
 enum Mask: String, CaseIterable { case normal = "Default", square = "Square", circle = "Circle" }
