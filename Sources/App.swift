@@ -50,8 +50,7 @@ final class MirrorPanel: NSPanel {
             item?.button?.action = #selector(clicked)
             item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        let symbol = NSImage(systemSymbolName: p.barIcon, accessibilityDescription: "Eagle Mirror") ?? NSImage(systemSymbolName: "camera", accessibilityDescription: "Eagle Mirror")
-        item?.button?.image = symbol?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        item?.button?.image = barImage(p.barIcon) ?? barImage("camera")
         updateNotch(hasNotch)
 
         let policy: NSApplication.ActivationPolicy = p.dock ? .regular : .accessory
@@ -62,6 +61,15 @@ final class MirrorPanel: NSPanel {
         guard key != applied else { return }
         applied = key
         if panel?.isVisible == true { place(); startCamera() }
+    }
+    /// The menu bar trims a plain symbol to its text height, which cuts off the top and bottom. A redrawn one is shown whole.
+    private func barImage(_ name: String) -> NSImage? {
+        guard let s = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular)) else { return nil }
+        let k = min(1, 18 / s.size.height)
+        let image = NSImage(size: NSSize(width: s.size.width * k, height: s.size.height * k), flipped: false) { s.draw(in: $0); return true }
+        image.isTemplate = true
+        image.accessibilityDescription = "Eagle Mirror"
+        return image
     }
     private var key: String {
         "\(p.camera)|\(p.mic)|\(p.micCheck)|\(p.window)|\(p.position)|\(p.display)|\(p.manual)|\(p.lockAspect)|\(p.mask)|\(p.rotation)|\(p.inFront)|\(NSScreen.screens.map(\.frame))"
