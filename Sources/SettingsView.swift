@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var login = SMAppService.mainApp.status == .enabled
     static let tabs = [("General", "gearshape"), ("Snaps", "camera"), ("Recording", "record.circle"), ("Window", "macwindow"), ("Mask", "circle.square"),
                        ("Notch Trigger", "menubar.rectangle"), ("Mic Check", "waveform"), ("Reactions", "hands.sparkles"), ("Icons", "app.badge")]
-    static let barIcons = ["person.crop.square", "web.camera", "camera", "camera.aperture", "circle.circle", "video", "eye", "face.smiling", "mirror.side.left", "sparkles"]
+    static let barIcons = ["web.camera", "person.crop.square", "camera", "camera.aperture", "circle.circle", "video", "eye", "face.smiling", "mirror.side.left", "sparkles"]
 
     var body: some View {
         NavigationSplitView {
