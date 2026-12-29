@@ -141,10 +141,7 @@ struct MirrorMenu: View {
     @ObservedObject var p = Prefs.shared
     let openSettings: () -> Void
     var body: some View {
-        Picker("Camera", selection: p.$camera) {
-            Text("System Default").tag("")
-            ForEach(cam.cameras, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
-        }.pickerStyle(.inline).disabled(cam.recordingSince != nil)
+        CameraPicker(cam: cam).pickerStyle(.inline)
         MicPicker(cam: cam).pickerStyle(.menu)
         Divider()
         Toggle("Show as Window", isOn: p.$window)
@@ -152,6 +149,18 @@ struct MirrorMenu: View {
         Divider()
         Button("Settings…", action: openSettings)
         Button("Quit Eagle Mirror") { NSApp.terminate(nil) }
+    }
+}
+
+struct CameraPicker: View {
+    @ObservedObject var cam: Camera
+    @ObservedObject var p = Prefs.shared
+    var body: some View {
+        Picker("Camera", selection: p.$camera) {
+            Text("Built-in Camera").tag("")
+            ForEach(cam.cameras.filter { $0.deviceType != .builtInWideAngleCamera || $0.uniqueID == p.camera }, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+            if p.camera != "", !cam.cameras.contains(where: { $0.uniqueID == p.camera }) { Text("Last Camera (not connected)").tag(p.camera) }
+        }.disabled(cam.recordingSince != nil)
     }
 }
 
