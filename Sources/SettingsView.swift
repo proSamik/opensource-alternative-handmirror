@@ -88,10 +88,7 @@ struct SettingsView: View {
                 } }
             }.disabled(!p.dock)
         default:
-            Picker("Camera", selection: p.$camera) {
-                Text("System Default").tag("")
-                ForEach(cam.cameras, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
-            }.disabled(cam.recordingSince != nil)
+            CameraPicker(cam: cam)
             Section {
                 toggle("Flip the preview", "Shows you the way a mirror does", p.$mirror)
                 toggle("Flip saved snaps and recordings", "Off means text in the picture stays readable", p.$mirrorSaved)
