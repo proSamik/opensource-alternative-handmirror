@@ -54,7 +54,9 @@ Check how you look before a call with one click in the menu bar or on the notch,
 
 ## Install
 
-There is no ready-made download yet. Build it from source: you need macOS 14.4 or later and the Xcode command line tools (`xcode-select --install`).
+**[Download the latest version](https://github.com/proSamik/opensource-alternative-handmirror/releases/latest)**, open the `.dmg` and drag Eagle Mirror to Applications. It runs on Apple silicon and Intel, and is signed and notarized by Apple.
+
+Or build it from source. You need macOS 14.4 or later and the Xcode command line tools (`xcode-select --install`):
 
 ```sh
 git clone https://github.com/proSamik/opensource-alternative-handmirror.git
@@ -88,6 +90,10 @@ Measured on a MacBook Air M2 with 24 GB of memory: about 15 MB of memory with th
 - [Mirror Howl](https://github.com/proSamik/mirror-howl): mirror and control your iPhone, iPad or Android device from your Mac.
 - [Panda Stream](https://github.com/proSamik/panda-stream): turn an iPad Pro into a live-streaming studio.
 - [Raccoon Cleaner](https://github.com/proSamik/opensource-alternative-memorycleaner): free up memory and storage from the menu bar.
+
+## For maintainers
+
+[Make a release](docs/RELEASING.md) · [Publish to the Mac App Store](docs/APP_STORE.md) · [Privacy policy](PRIVACY.md)
 
 ## License
 
