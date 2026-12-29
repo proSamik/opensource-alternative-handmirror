@@ -121,44 +121,26 @@ struct SettingsView: View {
     }
 }
 
-/// App icons drawn in code, so the repository holds no image files.
+/// The artwork in Resources, cut to the macOS icon shape.
 enum AppIcon {
-    static let count = 4
+    private static let art = ["eagle", "eagle-peek"].map { Bundle.main.url(forResource: $0, withExtension: "jpg").flatMap(NSImage.init(contentsOf:)) }
+    static let count = art.count
+
     static func image(_ i: Int) -> NSImage {
         NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { _ in draw(i); return true }
     }
-    /// A bald eagle whose eye is a camera lens, on four backgrounds.
     static func draw(_ i: Int) {
-        func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ c: NSColor, turn: CGFloat = 0) {
-            let p = NSBezierPath(ovalIn: NSRect(x: -w / 2, y: -h / 2, width: w, height: h)), t = NSAffineTransform()
-            t.translateX(by: x, yBy: y); t.rotate(byDegrees: turn); p.transform(using: t as AffineTransform)
-            c.setFill(); p.fill()
-        }
-        func color(_ hex: Int) -> NSColor {
-            NSColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
-        }
-        func shape(_ c: NSColor, _ points: [(CGFloat, CGFloat)], curves: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)]) {
-            let p = NSBezierPath()
-            p.move(to: NSPoint(x: points[0].0, y: points[0].1))
-            for q in points.dropFirst() { p.line(to: NSPoint(x: q.0, y: q.1)) }
-            for q in curves { p.curve(to: NSPoint(x: q.4, y: q.5), controlPoint1: NSPoint(x: q.0, y: q.1), controlPoint2: NSPoint(x: q.2, y: q.3)) }
-            p.close(); c.setFill(); p.fill()
-        }
-        let back = color([0x3E8EDE, 0x1B1D22, 0xF2A33A, 0xE9EDF2][i]), white = color(0xFFFFFF), brown = color(0x4A3328), beak = color(0xFFC22E), dark = color(0x1E2026)
+        // Apple's icon grid: an 824 point rounded tile with a soft shadow, inside 1024.
+        let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
+        let shape = NSBezierPath(cgPath: RoundedRectangle(cornerRadius: 185, style: .continuous).path(in: tile).cgPath)
         NSGraphicsContext.saveGraphicsState()
-        let tile = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-        back.setFill(); tile.fill(); tile.addClip()
-        // Body, then the white head with ragged neck feathers.
-        shape(brown, [(150, 100)], curves: [(170, 330, 250, 420, 420, 440), (620, 440, 700, 300, 720, 100)])
-        shape(i == 3 ? color(0xD5DCE5) : white, [(250, 330), (330, 370), (390, 290), (460, 360), (540, 280), (600, 360), (680, 330)],
-              curves: [(700, 420, 735, 500, 730, 590), (720, 760, 600, 830, 470, 820), (290, 805, 205, 640, 250, 330)])
-        // Hooked beak.
-        shape(beak, [(655, 660)], curves: [(780, 680, 880, 600, 860, 430), (820, 480, 760, 495, 670, 480), (640, 530, 640, 600, 655, 660)])
-        shape(color(0xE09A12), [(668, 505)], curves: [(740, 520, 800, 510, 845, 475), (800, 480, 740, 490, 670, 480)])
-        // Lens eye with a stern brow.
-        oval(540, 610, 190, 190, dark); oval(540, 610, 140, 140, beak); oval(540, 610, 92, 92, dark); oval(562, 634, 30, 30, white)
-        shape(i == 3 ? color(0xD5DCE5) : white, [(420, 740), (660, 672), (650, 720), (440, 800)], curves: [])
-        shape(dark, [(430, 722), (662, 656), (664, 680), (432, 748)], curves: [])
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(0.3); shadow.shadowBlurRadius = 24; shadow.shadowOffset = NSSize(width: 0, height: -10)
+        shadow.set(); NSColor.black.setFill(); shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        art[min(max(i, 0), count - 1)]?.draw(in: tile)
         NSGraphicsContext.restoreGraphicsState()
     }
 }
