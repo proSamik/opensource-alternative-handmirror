@@ -210,7 +210,7 @@ final class MirrorPanel: NSPanel {
         p.frame = NSStringFromRect(w.frame)
     }
     func windowDidResignKey(_ n: Notification) {
-        guard n.object as? NSWindow === panel, !p.window || p.closeUnfocused else { return }
+        guard n.object as? NSWindow === panel, p.closeUnfocused else { return }
         // Stay open while recording, or when focus went to Settings or a save panel.
         // The first permission prompt also takes focus, so wait until it has been answered.
         guard AVCaptureDevice.authorizationStatus(for: .video) != .notDetermined else { return }
