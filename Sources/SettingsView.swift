@@ -27,11 +27,11 @@ struct SettingsView: View {
                 toggle("Include date", "Writes the date in a handwriting font", p.$snapDate)
                 toggle("Save automatically", "Turn off to choose a name and place each time", p.$snapAuto)
                 Picker("Save location", selection: p.$snapPhotos) { Text("Folder").tag(false); Text("Photo Library").tag(true) }.disabled(!p.snapAuto)
-                if !p.snapPhotos { folder("Folder", p.$snapFolder).disabled(!p.snapAuto) }
+                if !p.snapPhotos { folder("Folder", p.snapFolder, "snapFolder").disabled(!p.snapAuto) }
             }.disabled(!p.snaps)
         case "Recording":
             MicPicker(cam: cam)
-            folder("Save recordings to", p.$movieFolder)
+            folder("Save recordings to", p.movieFolder, "movieFolder")
             Text("Recordings keep the full camera picture. Rotation applies, zoom and shape do not.").font(.caption).foregroundStyle(.secondary)
         case "Window":
             Picker("Window type", selection: p.$window) { Text("Menu bar popover").tag(false); Text("Window").tag(true) }.pickerStyle(.segmented)
@@ -106,12 +106,12 @@ struct SettingsView: View {
     private func toggle(_ title: String, _ note: String, _ on: Binding<Bool>) -> some View {
         Toggle(isOn: on) { Text(title); Text(note) }
     }
-    private func folder(_ title: String, _ path: Binding<String>) -> some View {
+    private func folder(_ title: String, _ path: String, _ key: String) -> some View {
         LabeledContent(title) {
-            Text((path.wrappedValue as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+            Text((path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
             Button("Choose…") {
                 let o = NSOpenPanel(); o.canChooseDirectories = true; o.canChooseFiles = false; o.canCreateDirectories = true
-                if o.runModal() == .OK, let u = o.url { path.wrappedValue = u.path }
+                if o.runModal() == .OK, let u = o.url { p.choose(u, for: key) }
             }
         }
     }
