@@ -14,7 +14,7 @@ Check your camera from the macOS menu bar, take a snap, or record a video. An op
 - **Recording:** `.mov` with the microphone you choose, or no sound
 - **Mic check:** live level, always or only on hover
 - **Reactions:** buttons for the macOS hearts, balloons, confetti and more, on cameras that support them
-- **Icons:** ten menu bar icons, four Dock icons, or hide the menu bar icon and use only the notch
+- **Icons:** ten menu bar icons, two Dock icons, or hide the menu bar icon and use only the notch
 
 ## Build
 
