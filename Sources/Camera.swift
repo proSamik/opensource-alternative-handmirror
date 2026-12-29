@@ -67,9 +67,16 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         }
     }
 
+    /// The camera chosen last, or the Mac's own while that one is not connected. Virtual cameras are the last resort.
+    func pick() -> AVCaptureDevice? {
+        cameras.first { $0.uniqueID == p.camera }
+            ?? cameras.first { $0.deviceType == .builtInWideAngleCamera && !$0.isSuspended }        // suspended = the lid is closed
+            ?? AVCaptureDevice.default(for: .video) ?? cameras.first
+    }
+
     private func configure(then: @escaping () -> Void = {}) {
         guard recordingSince == nil, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return then() }
-        let cam = cameras.first { $0.uniqueID == p.camera } ?? AVCaptureDevice.default(for: .video) ?? cameras.first
+        let cam = pick()
         let mic = wantsMic ? (mics.first { $0.uniqueID == p.mic } ?? AVCaptureDevice.default(for: .audio)) : nil
         device = cam
         if cam == nil { error = "No camera found" } else if error == "No camera found" { error = nil }
