@@ -65,7 +65,7 @@ Do not name other apps in the listing. Apple rejects that.
 
 **Notes for review:**
 
-> Eagle Mirror is a menu bar app, so it has no Dock icon by default. The mirror opens by itself the first time. After that, click the person icon in the menu bar. Right-click it for the menu, Settings and Quit. No account is needed.
+> Eagle Mirror is a menu bar app, so it has no Dock icon by default. The mirror opens by itself the first time. After that, click the round mirror icon in the menu bar. Right-click it for the menu, Settings and Quit. No account is needed.
 >
 > Permissions: the camera is the main feature. The microphone is used for recordings and the optional level meter. Photos access only adds snaps, when the user chooses the Photo Library as the save location. Pictures and Movies folder access is used because snaps and recordings are saved there by default.
 
