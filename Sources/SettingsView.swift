@@ -54,9 +54,9 @@ struct SettingsView: View {
                 Toggle("Lock aspect ratio", isOn: p.$lockAspect)
             }.disabled(!p.window)
             Section {
-                Toggle("Keep window in front", isOn: p.$inFront)
-                Toggle("Close window when unfocused", isOn: p.$closeUnfocused)
-            }.disabled(!p.window)
+                Toggle("Keep window in front", isOn: p.$inFront).disabled(!p.window)
+                toggle("Close when you click elsewhere", "Off keeps the mirror open until you click its icon again", p.$closeUnfocused)
+            }
         case "Mask":
             Picker("Mask style", selection: p.$mask) { ForEach(Mask.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
             LabeledContent("Zoom") { HStack { Slider(value: p.$zoom, in: 1...3); Text(String(format: "%.1f×", p.zoom)).monospacedDigit().frame(width: 40) } }
