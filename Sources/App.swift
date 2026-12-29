@@ -23,7 +23,14 @@ final class MirrorPanel: NSPanel {
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.apply() }.store(in: &bag)
         cam.$aspect.removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.place() }.store(in: &bag)
-        if !UserDefaults.standard.bool(forKey: "launched") { UserDefaults.standard.set(true, forKey: "launched"); show() }
+        if !UserDefaults.standard.bool(forKey: "launched") { UserDefaults.standard.set(true, forKey: "launched"); showWhenPlaced() }
+    }
+
+    /// The first time, waits up to 3 seconds for macOS to put the icon in the menu bar, so the mirror opens below it.
+    private func showWhenPlaced(tries: Int = 30) {
+        let placed = item?.button?.window.map { w in NSScreen.screens.contains { abs($0.frame.maxY - w.frame.maxY) < 12 } } ?? false
+        if placed || tries == 0 { return show() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.showWhenPlaced(tries: tries - 1) }
     }
 
     /// Opening the app again always brings up Settings, which is the way back when the icon is hidden.
