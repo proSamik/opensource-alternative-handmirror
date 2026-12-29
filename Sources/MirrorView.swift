@@ -45,7 +45,10 @@ struct MirrorView: View {
     let close: () -> Void, expand: () -> Void, openSettings: () -> Void
     @State private var hover = false
 
-    var body: some View {
+    var body: some View { GeometryReader { content(edge: p.mask == .circle ? $0.size.width * 0.15 : 12) }.ignoresSafeArea() }
+
+    /// `edge` keeps the buttons inside the shape. The corner of a circle starts 15% in.
+    private func content(edge: CGFloat) -> some View {
         ZStack {
             Color.black
             Preview(session: cam.session, mirror: p.mirror, zoom: p.zoom, rotation: p.rotation, setup: cam.setup)
@@ -55,15 +58,14 @@ struct MirrorView: View {
                     .padding(10).background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8)).padding(24)
                     .onTapGesture { cam.error = nil }
             }
-            controls.opacity(hover || cam.recordingSince != nil ? 1 : 0)
+            controls.padding(edge).opacity(hover || cam.recordingSince != nil ? 1 : 0)
             if p.micCheck, !p.micHover || hover, cam.recordingSince == nil {
-                MicMeter(cam: cam).padding(inset).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                MicMeter(cam: cam).padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
         .clipShape(shape)
         .contentShape(shape)
         .onHover { hover = $0 }
-        .ignoresSafeArea()
         .contextMenu { MirrorMenu(cam: cam, openSettings: openSettings) }
     }
 
@@ -74,7 +76,6 @@ struct MirrorView: View {
         case .circle: AnyShape(Circle())
         }
     }
-    private var inset: CGFloat { p.mask == .circle ? 56 : 12 }
 
     private var controls: some View {
         VStack(spacing: 6) {
@@ -110,7 +111,7 @@ struct MirrorView: View {
                 }.buttonStyle(.plain).help(cam.recordingSince == nil ? "Record" : "Stop recording").accessibilityLabel(cam.recordingSince == nil ? "Record" : "Stop recording")
                 if let url = cam.saved { round("folder.fill", "Show \(url.lastPathComponent)") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
             }
-        }.padding(p.mask == .circle ? 44 : 12)
+        }
     }
 
     private func round(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
