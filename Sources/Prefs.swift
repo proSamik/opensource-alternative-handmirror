@@ -34,7 +34,7 @@ final class Prefs: ObservableObject {
     @AppStorage("snapFolder") var snapFolder = NSHomeDirectory() + "/Pictures"
     @AppStorage("movieFolder") var movieFolder = NSHomeDirectory() + "/Movies"
 
-    @AppStorage("barIcon") var barIcon = "person.crop.square"
+    @AppStorage("barIcon") var barIcon = "web.camera"
     @AppStorage("dock") var dock = false
     @AppStorage("appIcon") var appIcon = 0
 
