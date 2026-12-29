@@ -14,6 +14,7 @@ final class MirrorPanel: NSPanel {
     private var hidAt = Date.distantPast, applied = "", placing = false, quitting = false, bag: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        p.reopenFolders()
         cam.watchDevices()
         cam.onRecordingEnd = { [weak self] in if self?.quitting == true { NSApp.reply(toApplicationShouldTerminate: true) } }
         apply()
