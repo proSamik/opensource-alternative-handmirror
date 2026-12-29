@@ -1,0 +1,233 @@
+import AppKit
+import AVFoundation
+import Combine
+import SwiftUI
+
+final class MirrorPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }       // Esc
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let cam = Camera(), p = Prefs.shared
+    private var item: NSStatusItem?, panel: MirrorPanel?, notch: NSPanel?, settings: NSWindow?
+    private var hidAt = Date.distantPast, applied = "", placing = false, quitting = false, bag: Set<AnyCancellable> = []
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        cam.watchDevices()
+        cam.onRecordingEnd = { [weak self] in if self?.quitting == true { NSApp.reply(toApplicationShouldTerminate: true) } }
+        apply()
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .debounce(for: .milliseconds(30), scheduler: RunLoop.main).sink { [weak self] _ in self?.apply() }.store(in: &bag)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.apply() }.store(in: &bag)
+        cam.$aspect.removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.place() }.store(in: &bag)
+        if !UserDefaults.standard.bool(forKey: "launched") { UserDefaults.standard.set(true, forKey: "launched"); show() }
+    }
+
+    /// Opening the app again always brings up Settings, which is the way back when the icon is hidden.
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool { openSettings(); return false }
+
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        guard cam.recordingSince != nil else { return .terminateNow }
+        quitting = true
+        cam.toggleRecording()           // finish writing the movie before quitting
+        return .terminateLater
+    }
+
+    // MARK: Settings to screen
+
+    private var notchScreen: NSScreen? { NSScreen.screens.first { $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil } }
+
+    private func apply() {
+        let hasNotch = p.notch && notchScreen != nil
+        if hasNotch && p.hideIcon {
+            if let i = item { NSStatusBar.system.removeStatusItem(i); item = nil }
+        } else if item == nil {
+            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item?.button?.target = self
+            item?.button?.action = #selector(clicked)
+            item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        item?.button?.image = NSImage(systemSymbolName: p.barIcon, accessibilityDescription: "Eagle Mirror") ?? NSImage(systemSymbolName: "camera", accessibilityDescription: "Eagle Mirror")
+        updateNotch(hasNotch)
+
+        let policy: NSApplication.ActivationPolicy = p.dock ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        if p.dock { NSApp.applicationIconImage = AppIcon.image(p.appIcon) }
+
+        // Only touch the camera and window when something they depend on has changed.
+        guard key != applied else { return }
+        applied = key
+        if panel?.isVisible == true { place(); startCamera() }
+    }
+    private var key: String {
+        "\(p.camera)|\(p.mic)|\(p.micCheck)|\(p.window)|\(p.position)|\(p.display)|\(p.manual)|\(p.lockAspect)|\(p.mask)|\(p.rotation)|\(p.inFront)|\(NSScreen.screens.map(\.frame))"
+    }
+
+    private func updateNotch(_ on: Bool) {
+        guard on, let s = notchScreen, let left = s.auxiliaryTopLeftArea, let right = s.auxiliaryTopRightArea else { notch?.close(); notch = nil; return }
+        let frame = NSRect(x: left.maxX, y: s.frame.maxY - s.safeAreaInsets.top, width: right.minX - left.maxX, height: s.safeAreaInsets.top)
+        if notch == nil {
+            let w = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.level = .statusBar
+            w.backgroundColor = NSColor(white: 0, alpha: 0.01)      // fully clear windows let clicks through
+            w.isOpaque = false; w.hasShadow = false
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+            let b = NSButton(title: "", target: self, action: #selector(notchClicked))
+            b.isTransparent = true; b.setAccessibilityLabel("Toggle mirror")
+            w.contentView = b
+            notch = w
+        }
+        notch?.setFrame(frame, display: true)
+        notch?.orderFrontRegardless()
+    }
+
+    // MARK: Mirror window
+
+    @objc private func clicked() {
+        guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true else { return toggle(from: item?.button?.window?.frame) }
+        let menu = NSHostingMenu(rootView: MirrorMenu(cam: cam, openSettings: { [weak self] in self?.openSettings() }))
+        item?.menu = menu; item?.button?.performClick(nil); item?.menu = nil
+    }
+    @objc private func notchClicked() { toggle(from: notch?.frame) }
+
+    private var anchor: NSRect?
+    private func toggle(from rect: NSRect?) {
+        if panel?.isVisible == true { return hide() }
+        // The click that closed the mirror by taking focus away must not open it again.
+        guard Date().timeIntervalSince(hidAt) > 0.3 else { return }
+        anchor = rect
+        show()
+    }
+
+    private func show() {
+        if panel == nil {
+            let w = MirrorPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 225),
+                                styleMask: [.borderless, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.backgroundColor = .clear; w.isOpaque = false; w.hasShadow = true
+            w.hidesOnDeactivate = false
+            w.title = "Eagle Mirror"
+            w.minSize = NSSize(width: 160, height: 120)
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            w.delegate = self
+            let host = NSHostingView(rootView: MirrorView(cam: cam, close: { [weak self] in self?.hide() }, expand: { [weak self] in self?.expand() }, openSettings: { [weak self] in self?.openSettings() }))
+            host.sizingOptions = []
+            w.contentView = host
+            panel = w
+        }
+        place()
+        startCamera()
+        panel?.makeKeyAndOrderFront(nil)
+    }
+    private func startCamera() {
+        cam.start()
+        cam.useMic(p.micCheck && p.mic != "none")
+    }
+    private func hide() { panel?.close() }
+
+    /// Fills the screen, or returns to the saved size. A popover becomes a window first.
+    private func expand() {
+        guard let w = panel else { return }
+        let area = (w.screen ?? screen()).visibleFrame, r = w.frame.width / w.frame.height
+        if w.frame.width > area.width * 0.95 || w.frame.height > area.height * 0.95 { return place() }
+        if !p.window { p.window = true; place() }
+        applied = key
+        let width = min(area.width, area.height * r), height = width / r
+        placing = true
+        w.setFrame(NSRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height), display: true, animate: true)
+        placing = false
+    }
+    func windowWillClose(_ n: Notification) {
+        guard n.object as? NSWindow === panel else { return }
+        hidAt = Date()
+        if cam.recordingSince != nil { cam.toggleRecording() }      // closing ends the recording and saves it
+        cam.stop()
+    }
+
+    private func place() {
+        guard let w = panel else { return }
+        placing = true; defer { placing = false }
+        let ratio = p.mask != .normal ? 1 : p.rotation % 180 != 0 ? 1 / cam.aspect : cam.aspect
+        w.level = !p.window || p.inFront ? .floating : .normal
+        w.isMovableByWindowBackground = p.window
+        w.styleMask = p.window ? [.borderless, .resizable, .nonactivatingPanel] : [.borderless, .nonactivatingPanel]
+        if p.window && (p.lockAspect || p.mask != .normal) { w.contentAspectRatio = NSSize(width: ratio, height: 1) } else { w.resizeIncrements = NSSize(width: 1, height: 1) }
+
+        let old = NSRectFromString(p.frame)
+        var size = NSSize(width: ratio >= 1 ? 400 : 400 * ratio, height: ratio >= 1 ? 400 / ratio : 400)
+        if p.window {
+            size = old.width > 100 ? old.size : NSSize(width: size.width * 1.6, height: size.height * 1.6)
+            if p.lockAspect || p.mask != .normal { size.height = size.width / ratio }
+        }
+        let screen = screen(), area = screen.visibleFrame
+        if size.width > area.width || size.height > area.height {
+            let k = min(area.width / size.width, area.height / size.height); size.width *= k; size.height *= k
+        }
+        var origin: NSPoint
+        if !p.window {
+            let a = anchor ?? item?.button?.window?.frame ?? NSRect(x: area.maxX - size.width / 2, y: area.maxY, width: 0, height: 0)
+            let s = NSScreen.screens.first { $0.frame.intersects(a) } ?? screen
+            origin = NSPoint(x: min(max(a.midX - size.width / 2, s.frame.minX + 8), s.frame.maxX - size.width - 8), y: min(a.minY, s.frame.maxY) - size.height - 8)
+        } else if p.manual, old.width > 100, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(old) }) {
+            origin = old.origin
+        } else {
+            let gap: CGFloat = 16, col = CGFloat(p.position % 3) / 2, row = CGFloat(p.position / 3) / 2
+            origin = NSPoint(x: area.minX + gap + (area.width - size.width - gap * 2) * col, y: area.maxY - gap - size.height - (area.height - size.height - gap * 2) * row)
+        }
+        w.setFrame(NSRect(origin: origin, size: size), display: true)
+        w.invalidateShadow()
+    }
+    private func screen() -> NSScreen {
+        NSScreen.screens.first { $0.localizedName == p.display }
+            ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    func windowDidMove(_ n: Notification) { remember(n) }
+    func windowDidResize(_ n: Notification) { remember(n) }
+    private func remember(_ n: Notification) {
+        guard let w = n.object as? NSWindow, w === panel, w.isVisible, p.window, !placing else { return }
+        p.frame = NSStringFromRect(w.frame)
+    }
+    func windowDidResignKey(_ n: Notification) {
+        guard n.object as? NSWindow === panel, !p.window || p.closeUnfocused else { return }
+        // Stay open while recording, or when focus went to Settings or a save panel.
+        // The first permission prompt also takes focus, so wait until it has been answered.
+        guard AVCaptureDevice.authorizationStatus(for: .video) != .notDetermined else { return }
+        DispatchQueue.main.async { if NSApp.keyWindow == nil, self.cam.recordingSince == nil { self.hide() } }
+    }
+
+    func openSettings() {
+        if settings == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(cam: cam)))
+            w.title = "Eagle Mirror Settings"
+            w.setContentSize(NSSize(width: 700, height: 480))
+            w.isReleasedWhenClosed = false
+            w.center()
+            settings = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+}
+
+@main enum Main {
+    @MainActor static func main() {
+        let args = CommandLine.arguments, app = NSApplication.shared
+        if let i = args.firstIndex(of: "--icon"), args.count > i + 1 { return writeIcon(args[i + 1]) }
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+    static func writeIcon(_ path: String) {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        AppIcon.draw(0)
+        NSGraphicsContext.current?.flushGraphics()
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+}
