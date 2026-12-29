@@ -38,7 +38,14 @@ let cam = Camera()
 cam.watchDevices()
 guard let d = cam.cameras.first(where: { $0.localizedName == name }) else { print("No camera called \(name). Found: \(cam.cameras.map(\.localizedName))"); exit(1) }
 func wait(_ seconds: Double, _ until: () -> Bool = { false }) { let end = Date() + seconds; while Date() < end, !until() { RunLoop.main.run(until: Date() + 0.05) } }
-p.camera = d.uniqueID; p.mic = "none"; p.snapFolder = dir; p.movieFolder = dir
+p.camera = d.uniqueID
+check(cam.pick()?.uniqueID == d.uniqueID, "uses the camera chosen last")
+if let own = cam.cameras.first(where: { $0.deviceType == .builtInWideAngleCamera && !$0.isSuspended }) {
+    p.camera = "not connected"
+    check(cam.pick()?.uniqueID == own.uniqueID && p.camera == "not connected", "falls back to the Mac's own camera and still remembers the choice")
+    p.camera = d.uniqueID
+}
+p.mic = "none"; p.snapFolder = dir; p.movieFolder = dir
 let start = Date()
 cam.start(); wait(15) { cam.session.isRunning }
 check(cam.session.isRunning, String(format: "camera starts (%.2fs)", Date().timeIntervalSince(start)))
