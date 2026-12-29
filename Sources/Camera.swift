@@ -1,0 +1,248 @@
+import AppKit
+import AVFoundation
+import Photos
+import UniformTypeIdentifiers
+
+/// Owns the capture session. It runs only while the mirror is open or a recording is in progress.
+final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, AVCaptureFileOutputRecordingDelegate {
+    let session = AVCaptureSession()
+    @Published var cameras: [AVCaptureDevice] = []
+    @Published var mics: [AVCaptureDevice] = []
+    @Published var device: AVCaptureDevice?
+    @Published var error: String?
+    @Published var recordingSince: Date?
+    @Published var flash = false
+    @Published var saved: URL?
+    @Published var aspect: CGFloat = 16 / 9
+    @Published var setup = 0
+    var onRecordingEnd: () -> Void = {}
+
+    private let queue = DispatchQueue(label: "camera")
+    private let photo = AVCapturePhotoOutput(), movie = AVCaptureMovieFileOutput()
+    private var videoIn: AVCaptureDeviceInput?, audioIn: AVCaptureDeviceInput?
+    private var wanted = false, wantsMic = false, starting = false
+    private let p = Prefs.shared
+    private lazy var videoSearch = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified)
+    private lazy var micSearch = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
+
+    func watchDevices() {
+        refresh()
+        for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                refresh()
+                if wanted { start() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] n in
+            self?.error = (n.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription
+        }
+    }
+    private func refresh() { cameras = videoSearch.devices; mics = micSearch.devices }
+
+    // MARK: Session
+
+    func start() {
+        wanted = true
+        AVCaptureDevice.requestAccess(for: .video) { ok in
+            DispatchQueue.main.async {
+                guard ok else { self.error = "Allow camera access in System Settings, Privacy & Security, Camera."; return }
+                self.configure()
+            }
+        }
+    }
+
+    func stop() {
+        wanted = false
+        guard recordingSince == nil, !starting else { return }
+        queue.async { self.session.stopRunning() }
+    }
+
+    /// Turns the microphone on for the level meter or a recording. Asks for permission the first time.
+    func useMic(_ on: Bool, then: @escaping () -> Void = {}) {
+        guard on else { wantsMic = false; return wanted ? configure(then: then) : then() }
+        AVCaptureDevice.requestAccess(for: .audio) { ok in
+            DispatchQueue.main.async { self.wantsMic = ok; self.configure(then: then) }
+        }
+    }
+
+    private func configure(then: @escaping () -> Void = {}) {
+        guard recordingSince == nil, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return then() }
+        let cam = cameras.first { $0.uniqueID == p.camera } ?? AVCaptureDevice.default(for: .video) ?? cameras.first
+        let mic = wantsMic ? (mics.first { $0.uniqueID == p.mic } ?? AVCaptureDevice.default(for: .audio)) : nil
+        device = cam
+        if cam == nil { error = "No camera found" } else if error == "No camera found" { error = nil }
+        let run = wanted
+        queue.async { [self] in
+            var camError: Error?, micError: Error?
+            // Even an empty reconfigure interrupts captures, so do it only when a device changed.
+            if videoIn?.device.uniqueID != cam?.uniqueID || audioIn?.device.uniqueID != mic?.uniqueID {
+                session.beginConfiguration()
+                camError = swap(&videoIn, to: cam); micError = swap(&audioIn, to: mic)
+                for out in [photo, movie] as [AVCaptureOutput] where !session.outputs.contains(out) && session.canAddOutput(out) { session.addOutput(out) }
+                session.commitConfiguration()
+            }
+            if run, !session.isRunning { session.startRunning() }
+            let size = cam.map { CMVideoFormatDescriptionGetDimensions($0.activeFormat.formatDescription) }
+            DispatchQueue.main.async {
+                self.setup += 1
+                if let e = camError ?? micError { self.error = e.localizedDescription }
+                if let size, size.height > 0 { self.aspect = CGFloat(size.width) / CGFloat(size.height) }
+                then()
+            }
+        }
+    }
+
+    private func swap(_ input: inout AVCaptureDeviceInput?, to device: AVCaptureDevice?) -> Error? {
+        guard input?.device.uniqueID != device?.uniqueID else { return nil }
+        if let old = input { session.removeInput(old); input = nil }
+        guard let device else { return nil }
+        do {
+            let new = try AVCaptureDeviceInput(device: device)
+            guard session.canAddInput(new) else { return CocoaError(.featureUnsupported) }
+            session.addInput(new); input = new
+            return nil
+        } catch { return error }
+    }
+
+    /// 0...1, read from the recording connection, so no audio samples pass through the app.
+    var micLevel: Double {
+        guard let ch = movie.connection(with: .audio)?.audioChannels.first else { return 0 }
+        return max(0, min(1, (Double(ch.averagePowerLevel) + 50) / 50))
+    }
+
+    /// Applies "flip saved files" to an output. Rotation is stored for movies and drawn in for snaps.
+    /// Runs on `queue`, like every other session change.
+    private func prepare(_ out: AVCaptureOutput, rotate: Bool) -> Bool {
+        guard session.isRunning, let c = out.connection(with: .video), c.isActive else {
+            DispatchQueue.main.async { self.error = "The camera is not ready yet"; self.starting = false; if !self.wanted { self.stop() } }
+            return false
+        }
+        session.beginConfiguration(); defer { session.commitConfiguration() }
+        if c.isVideoMirroringSupported, c.isVideoMirrored != p.mirrorSaved { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = p.mirrorSaved }
+        // The connection flips first and turns second, so a flipped picture turns the other way.
+        let angle = rotate ? CGFloat(p.mirrorSaved ? (360 - p.rotation) % 360 : p.rotation) : 0
+        if c.videoRotationAngle != angle, c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
+        return true
+    }
+
+    // MARK: Snaps
+
+    func snap() {
+        queue.async { [self] in
+            guard prepare(photo, rotate: false) else { return }
+            photo.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+        }
+        flash = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.flash = false }
+    }
+
+    func photoOutput(_ o: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let data = photo.fileDataRepresentation()
+        DispatchQueue.main.async { [self] in
+            guard let data, let image = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let out = Snap.render(image, p), let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:])
+            else { self.error = error?.localizedDescription ?? "Could not take the snap"; return }
+            save(png)
+        }
+    }
+
+    private func save(_ png: Data) {
+        if !p.snapAuto {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.png]
+            panel.nameFieldStringValue = Self.fileName("Snap") + ".png"
+            NSApp.activate(ignoringOtherApps: true)
+            if panel.runModal() == .OK, let url = panel.url { write(png, url) }
+        } else if p.snapPhotos {
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
+            }) { ok, e in if !ok { DispatchQueue.main.async { self.error = e?.localizedDescription ?? "Photos refused the snap" } } }
+        } else { write(png, URL(fileURLWithPath: p.snapFolder).appendingPathComponent(Self.fileName("Snap") + ".png")) }
+    }
+
+    private func write(_ data: Data, _ url: URL) {
+        do { try data.write(to: url); saved = url } catch { self.error = error.localizedDescription }
+    }
+
+    static func fileName(_ kind: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss.SSS"
+        return "\(kind) \(f.string(from: Date()))"
+    }
+
+    // MARK: Recording
+
+    func toggleRecording() {
+        if recordingSince != nil { return movie.stopRecording() }
+        guard !starting else { return }
+        starting = true
+        useMic(p.mic != "none") { [self] in
+            guard wanted else { starting = false; return stop() }
+            let url = URL(fileURLWithPath: p.movieFolder).appendingPathComponent(Self.fileName("Recording") + ".mov")
+            queue.async { [self] in
+                guard prepare(movie, rotate: true) else { return }
+                movie.startRecording(to: url, recordingDelegate: self)
+            }
+        }
+    }
+
+    func fileOutput(_ o: AVCaptureFileOutput, didStartRecordingTo url: URL, from c: [AVCaptureConnection]) {
+        DispatchQueue.main.async { [self] in
+            starting = false
+            recordingSince = Date()
+            if !wanted { movie.stopRecording() }        // the mirror was closed while the recording was starting
+        }
+    }
+
+    func fileOutput(_ o: AVCaptureFileOutput, didFinishRecordingTo url: URL, from c: [AVCaptureConnection], error: Error?) {
+        // A full disk or unplugged camera reports an error but still leaves a playable file.
+        let ok = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
+        DispatchQueue.main.async { [self] in
+            recordingSince = nil; starting = false
+            if ok { saved = url } else { self.error = error?.localizedDescription }
+            wanted ? useMic(p.micCheck && p.mic != "none") : stop()
+            onRecordingEnd()
+        }
+    }
+}
+
+/// Turns a raw photo into what the mirror shows: rotated, zoomed, masked, and optionally framed and dated.
+enum Snap {
+    static func render(_ image: CGImage, _ p: Prefs) -> CGImage? {
+        let turned = p.rotation % 180 != 0
+        let w = CGFloat(turned ? image.height : image.width), h = CGFloat(turned ? image.width : image.height)
+        let side = min(w, h), size = p.mask == .normal ? CGSize(width: w, height: h) : CGSize(width: side, height: side)
+        let border = p.snapFrame ? side * 0.05 : 0, footer = p.snapFrame ? side * 0.2 : 0
+        let canvas = CGSize(width: size.width + border * 2, height: size.height + border + max(border, footer))
+        guard let ctx = CGContext(data: nil, width: Int(canvas.width), height: Int(canvas.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        if p.snapFrame { ctx.setFillColor(CGColor(gray: 0.98, alpha: 1)); ctx.fill(CGRect(origin: .zero, size: canvas)) }
+        let rect = CGRect(x: border, y: max(border, footer), width: size.width, height: size.height)
+        ctx.saveGState()
+        switch p.mask {
+        case .normal: ctx.clip(to: rect)
+        case .square: ctx.addPath(CGPath(roundedRect: rect, cornerWidth: side * 0.12, cornerHeight: side * 0.12, transform: nil)); ctx.clip()
+        case .circle: ctx.addEllipse(in: rect); ctx.clip()
+        }
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.rotate(by: -CGFloat(p.mirrorSaved ? -p.rotation : p.rotation) * .pi / 180)
+        ctx.scaleBy(x: p.zoom, y: p.zoom)
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: -CGFloat(image.width) / 2, y: -CGFloat(image.height) / 2, width: CGFloat(image.width), height: CGFloat(image.height)))
+        ctx.restoreGState()
+        if p.snapDate {
+            let text = Date().formatted(.dateTime.day().month().year()) as NSString
+            let font = NSFont(name: "Bradley Hand", size: side * 0.08) ?? .systemFont(ofSize: side * 0.08)
+            let shadow = NSShadow(); shadow.shadowBlurRadius = p.snapFrame ? 0 : side * 0.01; shadow.shadowColor = p.snapFrame ? .clear : .black
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: p.snapFrame ? NSColor.black : .white, .shadow: shadow]
+            let s = text.size(withAttributes: attrs)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            text.draw(at: CGPoint(x: (canvas.width - s.width) / 2, y: p.snapFrame ? (footer - s.height) / 2 : side * 0.04), withAttributes: attrs)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return ctx.makeImage()
+    }
+}
