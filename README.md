@@ -1,8 +1,44 @@
-<img src="docs/icon.png" width="128" alt="Eagle Mirror icon">
+<p align="center"><img src="docs/images/banner.jpg" alt="Eagle Mirror: a bald eagle with a camera lens for an eye next to the round mirror window. Check your camera from the menu bar."></p>
+
+<p align="center">
+  <a href="https://github.com/proSamik/opensource-alternative-handmirror/stargazers"><img src="https://img.shields.io/github/stars/proSamik/opensource-alternative-handmirror?style=social&label=Star%20this%20repo" alt="Star this repo on GitHub"></a>
+  &nbsp;
+  <img src="https://visitor-badge.laobi.icu/badge?page_id=proSamik.opensource-alternative-handmirror&left_text=Page%20views" alt="Page views">
+  &nbsp;
+  <a href="https://github.com/sponsors/prosamik"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS%2014.4%2B-000000" alt="Platform: macOS 14.4 or later">
+  <img src="https://img.shields.io/badge/Swift-native-F05138?logo=swift&logoColor=white" alt="Native Swift">
+  <img src="https://img.shields.io/badge/dependencies-0-2ea44f" alt="No dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0"></a>
+</p>
 
 # Eagle Mirror
 
-Check your camera from the macOS menu bar, take a snap, or record a video. An open source alternative to Hand Mirror, written in Swift with no dependencies.
+**An open source alternative to Hand Mirror.**
+
+Check how you look before a call with one click in the menu bar or on the notch, then take a snap or record a video. It is a small native Swift app with no dependencies, no account and no network access of its own.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/mirror.png" height="260" alt="The mirror window with close, full screen, settings, snap and record buttons"><br><sub>The mirror</sub></td>
+    <td align="center" valign="top"><img src="docs/images/recording.png" height="260" alt="The mirror while recording, with a timer and a stop button"><br><sub>Recording</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/circle.png" height="260" alt="The mirror with a round mask"><br><sub>Circle mask</sub></td>
+    <td align="center" valign="top"><img src="docs/images/settings-snaps.png" height="260" alt="Snaps settings: photo frame, date, save automatically and save location"><br><sub>Settings: Snaps</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/settings-window.png" height="260" alt="Window settings: popover or window, nine positions, display and window behaviour"><br><sub>Settings: Window</sub></td>
+    <td align="center" valign="top"><img src="docs/images/settings-icons.png" height="260" alt="Icon settings: ten menu bar icons and two app icons"><br><sub>Settings: Icons</sub></td>
+  </tr>
+</table>
+
+<sub>Real app windows. A picture of the app's eagle stands in for the camera.</sub>
 
 ## Features
 
@@ -16,19 +52,26 @@ Check your camera from the macOS menu bar, take a snap, or record a video. An op
 - **Reactions:** buttons for the macOS hearts, balloons, confetti and more, on cameras that support them
 - **Icons:** ten menu bar icons, two Dock icons, or hide the menu bar icon and use only the notch
 
-## Build
+## Install
 
-Needs macOS 14.4 or later and the Xcode command line tools.
+There is no ready-made download yet. Build it from source: you need macOS 14.4 or later and the Xcode command line tools (`xcode-select --install`).
 
 ```sh
+git clone https://github.com/proSamik/opensource-alternative-handmirror.git
+cd opensource-alternative-handmirror
 ./build.sh
 open "build/Eagle Mirror.app"
 ```
 
-If you hide the menu bar icon, open the app again from Finder or Spotlight to get to Settings.
+macOS asks for the camera the first time you open the mirror.
+
+## Performance
+
+Measured on a MacBook Air M2 with 24 GB of memory: about 15 MB of memory with the mirror closed, 90 to 150 MB with it open, and an app size of 2.4 MB.
 
 ## Good to know
 
+- If you hide the menu bar icon, open the app again from Finder or Spotlight to get to Settings.
 - Recordings keep the full camera picture. Rotation applies to them, but zoom and mask do not. Snaps include all three.
 - The preview is flipped like a mirror. Saved files are not, unless you turn that on in Settings.
 - Closing the mirror during a recording stops it and saves the file.
@@ -40,6 +83,12 @@ If you hide the menu bar icon, open the app again from Finder or Spotlight to ge
 ./test.sh "OBS Virtual Camera"   # also takes a snap and short recordings with that camera, then deletes them
 ```
 
+## More apps
+
+- [Mirror Howl](https://github.com/proSamik/mirror-howl): mirror and control your iPhone, iPad or Android device from your Mac.
+- [Panda Stream](https://github.com/proSamik/panda-stream): turn an iPad Pro into a live-streaming studio.
+- [Raccoon Cleaner](https://github.com/proSamik/opensource-alternative-memorycleaner): free up memory and storage from the menu bar.
+
 ## License
 
-AGPL-3.0. Not affiliated with Hand Mirror.
+[AGPL-3.0](LICENSE). Not affiliated with Hand Mirror.
