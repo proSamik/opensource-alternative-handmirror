@@ -3,7 +3,7 @@ import SwiftUI
 /// Every setting, saved in UserDefaults.
 final class Prefs: ObservableObject {
     static let shared = Prefs()
-    @AppStorage("camera") var camera = ""               // unique ID, empty = system default
+    @AppStorage("camera") var camera = ""               // unique ID of the last choice, empty = the Mac's own
     @AppStorage("mic") var mic = ""                     // unique ID, empty = system default
     @AppStorage("mirror") var mirror = true
     @AppStorage("mirrorSaved") var mirrorSaved = false
