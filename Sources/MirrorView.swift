@@ -1,0 +1,168 @@
+import AVFoundation
+import SwiftUI
+
+struct Preview: NSViewRepresentable {
+    let session: AVCaptureSession
+    let mirror: Bool, zoom: Double, rotation: Int
+    let setup: Int      // changes when the session is rebuilt, because a new connection forgets its flip setting
+
+    final class V: NSView {
+        let video = AVCaptureVideoPreviewLayer()
+        var zoom = 1.0, rotation = 0
+        init(_ s: AVCaptureSession) {
+            super.init(frame: .zero)
+            wantsLayer = true
+            video.session = s
+            video.videoGravity = .resizeAspectFill
+            layer?.addSublayer(video)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override var mouseDownCanMoveWindow: Bool { true }
+        // The GPU does the zoom and rotation, so they cost nothing per frame.
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            let turned = rotation % 180 != 0
+            video.setAffineTransform(.identity)
+            video.bounds = CGRect(x: 0, y: 0, width: turned ? bounds.height : bounds.width, height: turned ? bounds.width : bounds.height)
+            video.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            video.setAffineTransform(CGAffineTransform(rotationAngle: -CGFloat(rotation) * .pi / 180).scaledBy(x: zoom, y: zoom))
+            CATransaction.commit()
+        }
+    }
+    func makeNSView(context: Context) -> V { V(session) }
+    func updateNSView(_ v: V, context: Context) {
+        // A flipped picture has to turn the other way to end up upright, so saved files match the preview.
+        (v.zoom, v.rotation) = (zoom, mirror ? -rotation : rotation)
+        if let c = v.video.connection, c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = mirror }
+        v.needsLayout = true
+    }
+}
+
+struct MirrorView: View {
+    @ObservedObject var cam: Camera
+    @ObservedObject var p = Prefs.shared
+    let close: () -> Void, expand: () -> Void, openSettings: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        ZStack {
+            Color.black
+            Preview(session: cam.session, mirror: p.mirror, zoom: p.zoom, rotation: p.rotation, setup: cam.setup)
+            if cam.flash { Color.white }
+            if let e = cam.error {
+                Text(e).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center)
+                    .padding(10).background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8)).padding(24)
+                    .onTapGesture { cam.error = nil }
+            }
+            controls.opacity(hover || cam.recordingSince != nil ? 1 : 0)
+            if p.micCheck, !p.micHover || hover, cam.recordingSince == nil {
+                MicMeter(cam: cam).padding(inset).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+        }
+        .clipShape(shape)
+        .contentShape(shape)
+        .onHover { hover = $0 }
+        .ignoresSafeArea()
+        .contextMenu { MirrorMenu(cam: cam, openSettings: openSettings) }
+    }
+
+    private var shape: AnyShape {
+        switch p.mask {
+        case .normal: AnyShape(RoundedRectangle(cornerRadius: 12))
+        case .square: AnyShape(RoundedRectangle(cornerRadius: 36))
+        case .circle: AnyShape(Circle())
+        }
+    }
+    private var inset: CGFloat { p.mask == .circle ? 56 : 12 }
+
+    private var controls: some View {
+        VStack(spacing: 6) {
+            HStack {
+                round("xmark", "Close", close)
+                round("arrow.up.left.and.arrow.down.right", "Fill the screen, or go back", expand)
+                Spacer()
+                Menu { MirrorMenu(cam: cam, openSettings: openSettings) } label: { Image(systemName: "gearshape.fill").foregroundStyle(.white) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .frame(width: 28, height: 28).background(.black.opacity(0.55), in: Circle()).help("Cameras and settings")
+            }
+            Spacer()
+            if p.reactions, let d = cam.device, d.canPerformReactionEffects {
+                HStack(spacing: 4) {
+                    ForEach(d.availableReactionTypes.sorted { $0.rawValue < $1.rawValue }, id: \.self) { r in
+                        Button { d.performEffect(for: r) } label: { Image(systemName: r.systemImageName).font(.system(size: 12)).foregroundStyle(.white).frame(width: 24, height: 24) }
+                            .buttonStyle(.plain)
+                    }
+                }.padding(.horizontal, 6).background(.black.opacity(0.55), in: Capsule())
+            }
+            HStack(spacing: 10) {
+                if let start = cam.recordingSince {
+                    TimelineView(.periodic(from: start, by: 1)) { t in
+                        let s = max(0, Int(t.date.timeIntervalSince(start)))
+                        Text(s < 3600 ? String(format: "%02d:%02d", s / 60, s % 60) : String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60))
+                            .monospacedDigit().foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 5).background(.black.opacity(0.55), in: Capsule())
+                    }
+                }
+                if p.snaps { round("camera.fill", "Take a snap", cam.snap) }
+                Button(action: cam.toggleRecording) {
+                    RoundedRectangle(cornerRadius: cam.recordingSince == nil ? 8 : 3).fill(.red).frame(width: 15, height: 15)
+                        .frame(width: 28, height: 28).background(.black.opacity(0.55), in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5))
+                }.buttonStyle(.plain).help(cam.recordingSince == nil ? "Record" : "Stop recording").accessibilityLabel(cam.recordingSince == nil ? "Record" : "Stop recording")
+                if let url = cam.saved { round("folder.fill", "Show \(url.lastPathComponent)") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+            }
+        }.padding(p.mask == .circle ? 44 : 12)
+    }
+
+    private func round(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 28, height: 28).background(.black.opacity(0.55), in: Circle())
+        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+}
+
+struct MicMeter: View {
+    let cam: Camera
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1 / 15)) { _ in
+            let level = cam.micLevel
+            HStack(spacing: 2) {
+                ForEach(0..<5, id: \.self) { i in
+                    Capsule().fill(level > 0.05 ? .white : .white.opacity(0.4)).frame(width: 3, height: 3 + 15 * level * [0.5, 0.8, 1, 0.8, 0.5][i])
+                }
+            }.frame(width: 30, height: 24).background(.black.opacity(0.55), in: Capsule())
+        }.accessibilityLabel("Microphone level")
+    }
+}
+
+/// Shared by the gear button, the right-click menu and the menu bar icon.
+struct MirrorMenu: View {
+    @ObservedObject var cam: Camera
+    @ObservedObject var p = Prefs.shared
+    let openSettings: () -> Void
+    var body: some View {
+        Picker("Camera", selection: p.$camera) {
+            Text("System Default").tag("")
+            ForEach(cam.cameras, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+        }.pickerStyle(.inline).disabled(cam.recordingSince != nil)
+        MicPicker(cam: cam).pickerStyle(.menu)
+        Divider()
+        Toggle("Show as Window", isOn: p.$window)
+        Picker("Shape", selection: p.$mask) { ForEach(Mask.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.menu)
+        Divider()
+        Button("Settings…", action: openSettings)
+        Button("Quit Eagle Mirror") { NSApp.terminate(nil) }
+    }
+}
+
+struct MicPicker: View {
+    @ObservedObject var cam: Camera
+    @ObservedObject var p = Prefs.shared
+    var body: some View {
+        Picker("Microphone", selection: p.$mic) {
+            Text("System Default").tag("")
+            Text("No Sound").tag("none")
+            ForEach(cam.mics, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+        }.disabled(cam.recordingSince != nil)
+    }
+}
