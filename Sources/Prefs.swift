@@ -30,30 +30,28 @@ final class Prefs: ObservableObject {
     @AppStorage("snapFrame") var snapFrame = false
     @AppStorage("snapDate") var snapDate = false
     @AppStorage("snapAuto") var snapAuto = true
-    @AppStorage("snapPhotos") var snapPhotos = false
-    @AppStorage("snapFolder") var snapFolder = NSHomeDirectory() + "/Pictures"
-    @AppStorage("movieFolder") var movieFolder = NSHomeDirectory() + "/Movies"
+    // Snaps and recordings are saved in the same place. The keys are from when only snaps used them.
+    @AppStorage("snapPhotos") var toPhotos = false
+    @AppStorage("snapFolder") var folder = NSHomeDirectory() + "/Pictures/Eagle Mirror"
 
     @AppStorage("barIcon") var barIcon = "web.camera"
     @AppStorage("dock") var dock = false
     @AppStorage("appIcon") var appIcon = 0
 
-    // MARK: Folders
+    // MARK: Folder
     // The App Store version is sandboxed: access to a chosen folder ends when the app quits unless a bookmark is kept.
 
-    func choose(_ url: URL, for key: String) {
-        UserDefaults.standard.set(url.path, forKey: key)
-        UserDefaults.standard.set(try? url.bookmarkData(options: .withSecurityScope), forKey: key + "Bookmark")
+    func choose(_ url: URL) {
+        folder = url.path
+        UserDefaults.standard.set(try? url.bookmarkData(options: .withSecurityScope), forKey: "snapFolderBookmark")
     }
     /// Call once at launch. Access is kept until the app quits.
-    func reopenFolders() {
-        for key in ["snapFolder", "movieFolder"] {
-            var stale = false
-            guard let data = UserDefaults.standard.data(forKey: key + "Bookmark"),
-                  let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale),
-                  url.startAccessingSecurityScopedResource() else { continue }
-            if stale || url.path != UserDefaults.standard.string(forKey: key) { choose(url, for: key) }    // moved or renamed
-        }
+    func reopenFolder() {
+        var stale = false
+        guard let data = UserDefaults.standard.data(forKey: "snapFolderBookmark"),
+              let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale),
+              url.startAccessingSecurityScopedResource() else { return }
+        if stale || url.path != folder { choose(url) }      // moved or renamed
     }
 }
 
