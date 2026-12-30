@@ -26,12 +26,9 @@ struct SettingsView: View {
                 toggle("Include frame in picture", "Adds a white instant-photo border", p.$snapFrame)
                 toggle("Include date", "Writes the date in a handwriting font", p.$snapDate)
                 toggle("Save automatically", "Turn off to choose a name and place each time", p.$snapAuto)
-                Picker("Save location", selection: p.$snapPhotos) { Text("Folder").tag(false); Text("Photo Library").tag(true) }.disabled(!p.snapAuto)
-                if !p.snapPhotos { folder("Folder", p.snapFolder, "snapFolder").disabled(!p.snapAuto) }
             }.disabled(!p.snaps)
         case "Recording":
             MicPicker(cam: cam)
-            folder("Save recordings to", p.movieFolder, "movieFolder")
             Text("Recordings keep the full camera picture. Rotation applies, zoom and shape do not.").font(.caption).foregroundStyle(.secondary)
         case "Window":
             Picker("Window type", selection: p.$window) { Text("Menu bar popover").tag(false); Text("Window").tag(true) }.pickerStyle(.segmented)
@@ -93,6 +90,10 @@ struct SettingsView: View {
                 toggle("Flip the preview", "Shows you the way a mirror does", p.$mirror)
                 toggle("Flip saved snaps and recordings", "Off means text in the picture stays readable", p.$mirrorSaved)
             }
+            Section("Snaps and recordings") {
+                Picker("Save to", selection: p.$toPhotos) { Text("Folder").tag(false); Text("Photo Library").tag(true) }
+                if !p.toPhotos { folder }
+            }
             Toggle("Open at login", isOn: $login).onChange(of: login) { _, on in
                 do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
                 catch { cam.error = error.localizedDescription; login = SMAppService.mainApp.status == .enabled }
@@ -103,12 +104,12 @@ struct SettingsView: View {
     private func toggle(_ title: String, _ note: String, _ on: Binding<Bool>) -> some View {
         Toggle(isOn: on) { Text(title); Text(note) }
     }
-    private func folder(_ title: String, _ path: String, _ key: String) -> some View {
-        LabeledContent(title) {
-            Text((path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+    private var folder: some View {
+        LabeledContent("Folder") {
+            Text((p.folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
             Button("Choose…") {
                 let o = NSOpenPanel(); o.canChooseDirectories = true; o.canChooseFiles = false; o.canCreateDirectories = true
-                if o.runModal() == .OK, let u = o.url { p.choose(u, for: key) }
+                if o.runModal() == .OK, let u = o.url { p.choose(u) }
             }
         }
     }
