@@ -26,11 +26,11 @@ Check how you look before a call with one click in the menu bar or on the notch,
 <table>
   <tr>
     <td align="center" valign="top"><img src="docs/images/mirror.png" height="260" alt="The mirror window with close, full screen, settings, snap and record buttons"><br><sub>The mirror</sub></td>
-    <td align="center" valign="top"><img src="docs/images/recording.png" height="260" alt="The mirror while recording, with a timer and a stop button"><br><sub>Recording</sub></td>
+    <td align="center" valign="top"><img src="docs/images/recording.png" height="260" alt="The mirror while recording, with a timer, the microphone level and a stop button"><br><sub>Recording</sub></td>
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/circle.png" height="260" alt="The mirror with a round mask"><br><sub>Circle mask</sub></td>
-    <td align="center" valign="top"><img src="docs/images/settings-snaps.png" height="260" alt="Snaps settings: photo frame, date, save automatically and save location"><br><sub>Settings: Snaps</sub></td>
+    <td align="center" valign="top"><img src="docs/images/settings-snaps.png" height="260" alt="Snaps settings: photo frame, date and save automatically"><br><sub>Settings: Snaps</sub></td>
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/settings-window.png" height="260" alt="Window settings: popover or window, nine positions, display and window behaviour"><br><sub>Settings: Window</sub></td>
@@ -46,8 +46,9 @@ Check how you look before a call with one click in the menu bar or on the notch,
 - **Cameras and microphones:** built-in, USB, virtual and iPhone (Continuity Camera)
 - **Popover or window:** nine positions, any display, manual position, locked aspect ratio, keep in front, and a button that fills the screen
 - **Mask:** default, square or circle, with 1× to 3× zoom and rotation
-- **Snaps:** optional photo frame and handwritten date, saved to a folder or your Photo Library, or ask each time
-- **Recording:** `.mov` with the microphone you choose, or no sound
+- **Snaps:** optional photo frame and handwritten date
+- **Quick recorder:** `.mov` with the microphone you choose, or no sound. A live level next to the timer shows that you can be heard
+- **One place for everything:** snaps and recordings go to `Pictures/Eagle Mirror`, another folder you choose, or your Photo Library
 - **Mic check:** live level, always or only on hover
 - **Reactions:** buttons for the macOS hearts, balloons, confetti and more, on cameras that support them
 - **Icons:** ten menu bar icons, two Dock icons, or hide the menu bar icon and use only the notch
