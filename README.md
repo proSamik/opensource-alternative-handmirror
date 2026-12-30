@@ -21,6 +21,12 @@
 
 Check how you look before a call with one click in the menu bar or on the notch, then take a snap or record a video. It is a small native Swift app with no dependencies, no account and no network access of its own.
 
+## Demo
+
+<a href="docs/demo.mp4"><img src="docs/images/demo.jpg" alt="Play the demo video"></a>
+
+<p align="center"><sub>Click to play (00:28)</sub></p>
+
 ## Screenshots
 
 <table>
