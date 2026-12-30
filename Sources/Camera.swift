@@ -114,6 +114,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
     }
 
     /// 0...1, read from the recording connection, so no audio samples pass through the app.
+    var hasMic: Bool { movie.connection(with: .audio) != nil }
     var micLevel: Double {
         guard let ch = movie.connection(with: .audio)?.audioChannels.first else { return 0 }
         return max(0, min(1, (Double(ch.averagePowerLevel) + 50) / 50))
@@ -159,14 +160,31 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         if !p.snapAuto {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.png]
+            if let url = newFile("Snap", "png") { panel.directoryURL = url.deletingLastPathComponent() }
             panel.nameFieldStringValue = Self.fileName("Snap") + ".png"
             NSApp.activate(ignoringOtherApps: true)
             if panel.runModal() == .OK, let url = panel.url { write(png, url) }
-        } else if p.snapPhotos {
+        } else if p.toPhotos {
             PHPhotoLibrary.shared().performChanges({
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
             }) { ok, e in if !ok { DispatchQueue.main.async { self.error = e?.localizedDescription ?? "Photos refused the snap" } } }
-        } else { write(png, URL(fileURLWithPath: p.snapFolder).appendingPathComponent(Self.fileName("Snap") + ".png")) }
+        } else if let url = newFile("Snap", "png") { write(png, url) }
+    }
+
+    /// A new file name in the folder for snaps and recordings, which is made when it is missing.
+    private func newFile(_ kind: String, _ type: String) -> URL? {
+        let folder = URL(fileURLWithPath: p.folder)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { self.error = error.localizedDescription; return nil }
+        return folder.appendingPathComponent(Self.fileName(kind) + "." + type)
+    }
+
+    /// The recording is on disk already, so it stays in the folder when Photos refuses it.
+    private func moveToPhotos(_ url: URL) {
+        PHPhotoLibrary.shared().performChanges({
+            let o = PHAssetResourceCreationOptions(); o.shouldMoveFile = true
+            PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: o)
+        }) { ok, e in if !ok { DispatchQueue.main.async { self.saved = url; self.error = e?.localizedDescription ?? "Photos refused the recording" } } }
     }
 
     private func write(_ data: Data, _ url: URL) {
@@ -187,7 +205,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         starting = true
         useMic(p.mic != "none") { [self] in
             guard wanted else { starting = false; return stop() }
-            let url = URL(fileURLWithPath: p.movieFolder).appendingPathComponent(Self.fileName("Recording") + ".mov")
+            guard let url = newFile("Recording", "mov") else { starting = false; return }
             queue.async { [self] in
                 guard prepare(movie, rotate: true) else { return }
                 movie.startRecording(to: url, recordingDelegate: self)
@@ -208,7 +226,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         let ok = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
         DispatchQueue.main.async { [self] in
             recordingSince = nil; starting = false
-            if ok { saved = url } else { self.error = error?.localizedDescription }
+            if ok, p.toPhotos { moveToPhotos(url) } else if ok { saved = url } else { self.error = error?.localizedDescription }
             wanted ? useMic(p.micCheck && p.mic != "none") : stop()
             onRecordingEnd()
         }
