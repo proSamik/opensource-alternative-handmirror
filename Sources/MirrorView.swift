@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 
 struct Preview: NSViewRepresentable {
@@ -60,7 +61,7 @@ struct MirrorView: View {
             }
             controls.padding(edge).opacity(hover || cam.recordingSince != nil ? 1 : 0)
             if p.micCheck, !p.micHover || hover, cam.recordingSince == nil {
-                MicMeter(cam: cam).padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                MicBars(cam: cam, count: 5).frame(width: 34, height: 28).background(.black.opacity(0.55), in: Capsule()).padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
         .clipShape(shape)
@@ -100,8 +101,11 @@ struct MirrorView: View {
                 if let start = cam.recordingSince {
                     TimelineView(.periodic(from: start, by: 1)) { t in
                         let s = max(0, Int(t.date.timeIntervalSince(start)))
-                        Text(s < 3600 ? String(format: "%02d:%02d", s / 60, s % 60) : String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60))
-                            .monospacedDigit().foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 5).background(.black.opacity(0.55), in: Capsule())
+                        HStack(spacing: 7) {
+                            Text(s < 3600 ? String(format: "%02d:%02d", s / 60, s % 60) : String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60))
+                                .monospacedDigit()
+                            if cam.hasMic { MicBars(cam: cam, count: 9) } else { Image(systemName: "mic.slash.fill").font(.system(size: 11)).help("Recording without sound") }
+                        }.foregroundStyle(.white).padding(.horizontal, 10).frame(height: 28).background(.black.opacity(0.55), in: Capsule())
                     }
                 }
                 if p.snaps { round("camera.fill", "Take a snap", cam.snap) }
@@ -109,7 +113,7 @@ struct MirrorView: View {
                     RoundedRectangle(cornerRadius: cam.recordingSince == nil ? 8 : 3).fill(.red).frame(width: 15, height: 15)
                         .frame(width: 28, height: 28).background(.black.opacity(0.55), in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5))
                 }.buttonStyle(.plain).help(cam.recordingSince == nil ? "Record" : "Stop recording").accessibilityLabel(cam.recordingSince == nil ? "Record" : "Stop recording")
-                if let url = cam.saved { round("folder.fill", "Show \(url.lastPathComponent)") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+                if let url = cam.saved, cam.recordingSince == nil { round("folder.fill", "Show \(url.lastPathComponent)") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
             }
         }
     }
@@ -122,17 +126,20 @@ struct MirrorView: View {
     }
 }
 
-struct MicMeter: View {
+/// The last few microphone levels, newest on the right.
+struct MicBars: View {
     let cam: Camera
+    @State private var levels: [Double]
+    @State private var clock = Timer.publish(every: 1 / 15, on: .main, in: .common).autoconnect()
+    init(cam: Camera, count: Int) { self.cam = cam; _levels = State(initialValue: Array(repeating: 0, count: count)) }
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1 / 15)) { _ in
-            let level = cam.micLevel
-            HStack(spacing: 2) {
-                ForEach(0..<5, id: \.self) { i in
-                    Capsule().fill(level > 0.05 ? .white : .white.opacity(0.4)).frame(width: 3, height: 3 + 15 * level * [0.5, 0.8, 1, 0.8, 0.5][i])
-                }
-            }.frame(width: 30, height: 24).background(.black.opacity(0.55), in: Capsule())
-        }.accessibilityLabel("Microphone level")
+        HStack(spacing: 2) {
+            ForEach(levels.indices, id: \.self) { i in
+                Capsule().fill(levels[i] > 0.05 ? .white : .white.opacity(0.4)).frame(width: 3, height: 3 + 15 * levels[i])
+            }
+        }.frame(height: 18)
+        .onReceive(clock) { _ in levels.removeFirst(); levels.append(cam.micLevel) }
+        .accessibilityElement().accessibilityLabel("Microphone level")
     }
 }
 
