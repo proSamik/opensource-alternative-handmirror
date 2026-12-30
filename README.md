@@ -23,9 +23,9 @@ Check how you look before a call with one click in the menu bar or on the notch,
 
 ## Demo
 
-<a href="docs/demo.mp4"><img src="docs/images/demo.jpg" alt="Play the demo video"></a>
+<a href="https://www.youtube.com/watch?v=DpDVTec0nyQ"><img src="docs/images/demo.jpg" alt="Play the demo video"></a>
 
-<p align="center"><sub>Click to play (00:28)</sub></p>
+<p align="center"><sub>Click to play on YouTube (00:28)</sub></p>
 
 ## Screenshots
 
