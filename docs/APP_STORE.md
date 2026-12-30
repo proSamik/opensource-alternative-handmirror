@@ -39,8 +39,9 @@
 >
 > SNAPS AND VIDEO
 > • Take a snap, with an optional photo frame and date
-> • Save to a folder or to Photos
+> • Save everything to one folder, or to Photos
 > • Record video with the microphone you choose, or without sound
+> • See your microphone level while you record
 >
 > SOUND CHECK
 > • A live level shows whether your microphone is working
@@ -67,7 +68,7 @@ Do not name other apps in the listing. Apple rejects that.
 
 > Eagle Mirror is a menu bar app, so it has no Dock icon by default. The mirror opens by itself the first time. After that, click the webcam icon in the menu bar. Right-click it for the menu, Settings and Quit. No account is needed.
 >
-> Permissions: the camera is the main feature. The microphone is used for recordings and the optional level meter. Photos access only adds snaps, when the user chooses the Photo Library as the save location. Pictures and Movies folder access is used because snaps and recordings are saved there by default.
+> Permissions: the camera is the main feature. The microphone is used for recordings and the optional level meter. Photos access only adds snaps and recordings, when the user chooses the Photo Library as the save location. Pictures folder access is used because snaps and recordings are saved there by default.
 
 ## License
 
