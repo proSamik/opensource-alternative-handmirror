@@ -6,7 +6,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 var failures = 0
 func check(_ ok: Bool, _ what: String) { print(ok ? "ok    " : "FAIL  ", what); if !ok { failures += 1 } }
 let p = Prefs.shared
-p.rotation = 0; p.zoom = 1; p.mask = .normal; p.mirrorSaved = false; p.snapFrame = false; p.snapDate = false; p.snapAuto = true; p.snapPhotos = false
+p.rotation = 0; p.zoom = 1; p.mask = .normal; p.mirrorSaved = false; p.snapFrame = false; p.snapDate = false; p.snapAuto = true; p.toPhotos = false
 
 // 400x200 test picture: top-left quarter red, the rest blue.
 let ctx = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -45,7 +45,7 @@ if let own = cam.cameras.first(where: { $0.deviceType == .builtInWideAngleCamera
     check(cam.pick()?.uniqueID == own.uniqueID && p.camera == "not connected", "falls back to the Mac's own camera and still remembers the choice")
     p.camera = d.uniqueID
 }
-p.mic = "none"; p.snapFolder = dir; p.movieFolder = dir
+p.mic = "none"; p.folder = dir + "/made when missing"
 let start = Date()
 cam.start(); wait(15) { cam.session.isRunning }
 check(cam.session.isRunning, String(format: "camera starts (%.2fs)", Date().timeIntervalSince(start)))
