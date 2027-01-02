@@ -50,8 +50,10 @@ Check how you look before a call with one click in the menu bar or on the notch,
 
 - **Mirror:** one click in the menu bar, or a click on the notch. It stays open until you click again. The camera is on only while the mirror is open
 - **Cameras and microphones:** built-in, USB, virtual and iPhone (Continuity Camera)
-- **Popover or window:** nine positions, any display, manual position, always in the shape of the camera picture, keep in front, and a button that fills the screen
-- **Mask:** default, square or circle, with rotation and a 1× to 3× zoom slider in the menu
+- **Popover or window:** nine positions, any display, or drag it by the top edge to where you want it, always in the shape of the camera picture, keep in front, and a button that fills the screen
+- **Quality:** pick 4K, 1080p and the other sizes and frame rates a camera offers, in the menu or Settings
+- **Digital zoom:** 1× to 5× with presets, an exact number, or a pinch on the trackpad. Drag the picture to move it, or let it keep your face in the center
+- **Mask:** default, square or circle, with rotation
 - **Snaps:** optional photo frame and handwritten date
 - **Quick recorder:** `.mov` with the microphone you choose, or no sound. A live level next to the timer shows that you can be heard
 - **Record several cameras at once:** every camera in its own original file, one microphone, and an optional grid video. Each camera has its own quality setting. See [below](#record-several-cameras)
@@ -67,6 +69,8 @@ Choose **Record Several Cameras…** in the menu, or **Settings, Window, Advance
 - one `.mov` per camera in its full size, such as `LG Smart Cam.mov`
 - `Microphone.wav`, uncompressed
 - `Grid.mov` with all cameras in one picture and sound, if you turn it on
+
+Each camera has its own quality, zoom and position. Click a camera to see it large in its full size and judge the picture, and use the button next to it for full screen. The zoom is used for the preview and the grid. The camera files keep the full original picture unless you turn on **Zoom in the camera files too**.
 
 All files start and end at the same moment, so they line up in a video editor without syncing. USB cameras can still show things a few frames late, so clap once at the start if you need an exact match.
 
