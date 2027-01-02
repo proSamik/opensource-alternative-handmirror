@@ -17,7 +17,8 @@ struct Quality: Hashable {
     var width: Int, height: Int, fps: Double
     var id: String { "\(width)x\(height)@\(fps)" }
     var label: String {
-        let name = width * 9 == height * 16 ? (height == 2160 ? "4K" : "\(height)p") : "\(width) × \(height)"
+        func usual(_ long: Int, _ short: Int) -> String? { long * 9 == short * 16 ? (short == 2160 ? "4K" : "\(short)p") : nil }
+        let name = usual(width, height) ?? usual(height, width).map { $0 + " vertical" } ?? "\(width) × \(height)"
         return "\(name), \(Int(fps.rounded())) fps"
     }
 
@@ -30,12 +31,12 @@ struct Quality: Hashable {
         let useful = all.filter { min($0.width, $0.height) >= 360 }
         return (useful.isEmpty ? all : useful).sorted { ($0.width * $0.height, $0.width, $0.fps) > ($1.width * $1.height, $1.width, $1.fps) }
     }
-    /// The largest widescreen size up to 4K that runs smoothly, at 30 frames a second when there is a choice.
-    static func automatic(_ list: [Quality]) -> Quality? {
+    /// The largest widescreen size up to `most` lines that runs smoothly, at 30 frames a second when there is a choice.
+    static func automatic(_ list: [Quality], most: Int = 2160) -> Quality? {
         func score(_ q: Quality) -> (Int, Int, Int, Double) {
             (q.fps >= 23 ? 1 : 0, q.width * 9 == q.height * 16 ? 1 : 0, q.width * q.height, -abs(q.fps - 30))
         }
-        return list.filter { $0.width * $0.height <= 3840 * 2160 }.max { score($0) < score($1) } ?? list.last
+        return list.filter { $0.width * $0.height <= most * most * 16 / 9 }.max { score($0) < score($1) } ?? list.last
     }
 }
 
@@ -47,7 +48,7 @@ extension AVCaptureDevice {
         })
     }
     /// Call with the device locked. Keep it locked while the session runs, or the session goes back to its own choice.
-    fileprivate func use(_ q: Quality) {
+    func use(_ q: Quality) {
         func range(_ f: Format) -> AVFrameRateRange? { f.videoSupportedFrameRateRanges.first { q.fps > $0.minFrameRate - 0.01 && q.fps < $0.maxFrameRate + 0.01 } }
         let fit = formats.filter {
             let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
@@ -74,7 +75,7 @@ final class Clip {
     private let writer: AVAssetWriter, video: AVAssetWriterInput, frames: AVAssetWriterInputPixelBufferAdaptor, audio: AVAssetWriterInput?
     private let start: CMTime, lock = NSLock()
     private let frame: CMTime
-    private var last = CMTime.invalid, held: CVPixelBuffer?, ended = false
+    private var last = CMTime.invalid, held: CVPixelBuffer?, waiting: [CMSampleBuffer] = [], ended = false
     private(set) var dropped = 0
 
     init(_ url: URL, start: CMTime, width: Int, height: Int, fps: Double, channels: Int = 0) throws {
@@ -102,14 +103,20 @@ final class Clip {
         if time < start { held = image; return }
         if !last.isValid { append(held ?? image, at: start) }
         if time > last { append(image, at: time) }
+        flush()
     }
     private func append(_ image: CVPixelBuffer, at t: CMTime) {
         if video.isReadyForMoreMediaData, frames.append(image, withPresentationTime: t) { last = t; held = image } else { dropped += 1 }
     }
     func add(_ sound: CMSampleBuffer) {
         lock.lock(); defer { lock.unlock() }
-        guard let audio, !ended, writer.status == .writing, sound.presentationTimeStamp >= start, audio.isReadyForMoreMediaData else { return }
-        audio.append(sound)
+        guard audio != nil, !ended, writer.status == .writing, sound.presentationTimeStamp >= start else { return }
+        waiting.append(sound); flush()
+    }
+    /// The file takes sound only in step with the picture, so some of it has to wait.
+    private func flush() {
+        guard let audio else { return }
+        while !waiting.isEmpty, audio.isReadyForMoreMediaData { audio.append(waiting.removeFirst()) }
     }
     func finish(at end: CMTime, then: @escaping (Error?) -> Void) {
         lock.lock(); defer { lock.unlock() }
@@ -119,7 +126,10 @@ final class Clip {
         if let held, !last.isValid { append(held, at: start) }
         if let held, end - frame > last, video.isReadyForMoreMediaData { frames.append(held, withPresentationTime: end - frame) }
         held = nil
-        video.markAsFinished(); audio?.markAsFinished()
+        video.markAsFinished()
+        for _ in 0..<50 where !waiting.isEmpty { flush(); if !waiting.isEmpty { usleep(10_000) } }      // the rest of the sound, half a second at most
+        waiting = []
+        audio?.markAsFinished()
         writer.endSession(atSourceTime: end)
         writer.finishWriting { [writer] in then(writer.status == .completed ? nil : writer.error) }
     }
@@ -165,8 +175,8 @@ final class Wav {
 final class Feed: NSObject, Identifiable, AVCaptureVideoDataOutputSampleBufferDelegate {
     let device: AVCaptureDevice, id: String
     private let session = AVCaptureSession(), out = AVCaptureVideoDataOutput(), queue: DispatchQueue, lock = NSLock()
-    private var locked = false, fps = 30.0, job: (url: URL, start: CMTime)?, clip: Clip?      // only on `queue`
-    private var image: CVPixelBuffer?, count = 0, lost = 0, seen = Date.distantPast, problem: String?                  // behind `lock`
+    private var locked = false, fps = 30.0, job: (url: URL, start: CMTime)?, clip: Clip?, zoomer: Mosaic?, zoomed = false      // only on `queue`
+    private var image: CVPixelBuffer?, count = 0, lost = 0, seen = Date.distantPast, aim = Framing(), crop = CGRect(x: 0, y: 0, width: 1, height: 1), problem: String?                  // behind `lock`
     private var watcher: NSObjectProtocol?
 
     init(_ device: AVCaptureDevice) {
@@ -198,8 +208,10 @@ final class Feed: NSObject, Identifiable, AVCaptureVideoDataOutputSampleBufferDe
                         guard session.canAddOutput(out) else { throw CocoaError(.featureUnsupported) }
                         session.addOutput(out)
                     }
-                    try device.lockForConfiguration(); locked = true
-                    if let quality { device.use(quality); fps = quality.fps }
+                    // Another app can hold the camera's settings. It is still recorded then, in the quality that app chose.
+                    locked = (try? device.lockForConfiguration()) != nil
+                    if locked, let quality { device.use(quality) }
+                    fps = 1 / max(1.0 / 240, device.activeVideoMinFrameDuration.seconds)
                     // Virtual cameras often send BGRA. Keep it, and ask for the encoder's own format from all others.
                     let bgra = device.activeFormat.formatDescription.mediaSubType.rawValue == kCVPixelFormatType_32BGRA
                     out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: bgra ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -217,22 +229,29 @@ final class Feed: NSObject, Identifiable, AVCaptureVideoDataOutputSampleBufferDe
         lock.lock(); image = nil; lock.unlock()
     }
 
-    func record(to url: URL, from start: CMTime) {
+    /// `zoomed` saves what the zoom shows. Otherwise the file is the camera's own picture, untouched.
+    func record(to url: URL, from start: CMTime, zoomed: Bool) {
         queue.async { [self] in
-            job = (url, start)
+            job = (url, start); self.zoomed = zoomed
             lock.lock(); let now = image; lost = 0; lock.unlock()
             if let now { write(now, at: .zero) }
         }
     }
     func finish(at end: CMTime, then: @escaping (Error?) -> Void) {
         queue.async { [self] in
-            defer { clip = nil; job = nil }
+            defer { clip = nil; job = nil; zoomer = nil }
             guard let clip else { return then(NSError(domain: "EagleMirror", code: 1, userInfo: [NSLocalizedDescriptionKey: "no picture was received"])) }
             clip.finish(at: end, then: then)
         }
     }
-    private func write(_ image: CVPixelBuffer, at time: CMTime) {
+    private func write(_ original: CVPixelBuffer, at time: CMTime) {
         guard let job else { return }
+        var image = original
+        if zoomed {
+            let (w, h) = (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image))
+            if zoomer?.width != w || zoomer?.height != h { zoomer = Mosaic(w, h) }
+            image = zoomer?.draw([(original, view)]) ?? original
+        }
         do {
             if clip == nil { clip = try Clip(job.url, start: job.start, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image), fps: fps) }
             clip?.add(image, at: time)
@@ -244,8 +263,24 @@ final class Feed: NSObject, Identifiable, AVCaptureVideoDataOutputSampleBufferDe
         lock.lock(); image = new; count += 1; seen = Date(); lock.unlock()
         write(new, at: CMSyncConvertTime(s.presentationTimeStamp, from: session.synchronizationClock ?? hostClock, to: hostClock))
     }
-    func captureOutput(_ o: AVCaptureOutput, didDrop s: CMSampleBuffer, from c: AVCaptureConnection) { lock.lock(); lost += 1; lock.unlock() }
+    func captureOutput(_ o: AVCaptureOutput, didDrop s: CMSampleBuffer, from c: AVCaptureConnection) {
+        guard let job, CMSyncConvertTime(s.presentationTimeStamp, from: session.synchronizationClock ?? hostClock, to: hostClock) > job.start else { return }
+        lock.lock(); lost += 1; lock.unlock()
+    }
 
+    var framing: Framing {
+        get { lock.lock(); defer { lock.unlock() }; return aim }
+        set { lock.lock(); aim = newValue; lock.unlock() }
+    }
+    /// The part of the picture that is shown now.
+    var view: CGRect { lock.lock(); defer { lock.unlock() }; return crop }
+    /// Glides towards the chosen part. Called for every picture of the grid.
+    func glide() {
+        lock.lock(); defer { lock.unlock() }
+        let to = aim.crop, k = 0.2
+        func step(_ a: CGFloat, _ b: CGFloat) -> CGFloat { abs(b - a) < 0.0005 ? b : a + (b - a) * k }
+        crop = CGRect(x: step(crop.minX, to.minX), y: step(crop.minY, to.minY), width: step(crop.width, to.width), height: step(crop.height, to.height))
+    }
     var latest: CVPixelBuffer? { lock.lock(); defer { lock.unlock() }; return image }
     /// What the camera really sends. Call it once a second, because it also counts the pictures since the last call.
     func status() -> String {
@@ -328,17 +363,18 @@ final class Mic: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 /// Draws all cameras into one picture with Metal. Camera buffers are used as textures, without copying them.
 final class Mosaic {
     static let width = 1920, height = 1080, fps = 30
+    let width: Int, height: Int
     private let gpu: MTLDevice, commands: MTLCommandQueue, pipeline: MTLRenderPipelineState
     private var textures: CVMetalTextureCache?, pool: CVPixelBufferPool?
 
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Tile { float4 rect; int kind; };        // rect: x, y, width, height in 0...1 from the top left
+    struct Tile { float4 rect, crop; int kind; };      // x, y, width, height in 0...1 from the top left
     struct Point { float4 position [[position]]; float2 uv; };
     vertex Point tileVertex(uint i [[vertex_id]], constant Tile &t [[buffer(0)]]) {
         float2 c = float2(i & 1, i >> 1), p = t.rect.xy + c * t.rect.zw;
-        return { float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1), c };
+        return { float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1), t.crop.xy + c * t.crop.zw };
     }
     fragment float4 tileFragment(Point in [[stage_in]], constant Tile &t [[buffer(0)]], texture2d<float> a [[texture(0)]], texture2d<float> b [[texture(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
@@ -349,9 +385,10 @@ final class Mosaic {
         return float4(saturate(float3(y + k.x * c.y, y - k.y * c.x - k.z * c.y, y + k.w * c.x)), 1);
     }
     """
-    private struct Tile { var rect: SIMD4<Float>, kind: Int32 }
+    private struct Tile { var rect: SIMD4<Float>, crop: SIMD4<Float>, kind: Int32 }
 
-    init?() {
+    init?(_ width: Int = Mosaic.width, _ height: Int = Mosaic.height) {
+        (self.width, self.height) = (width, height)
         guard let gpu = MTLCreateSystemDefaultDevice(), let commands = gpu.makeCommandQueue(), let library = try? gpu.makeLibrary(source: Self.shader, options: nil) else { return nil }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: "tileVertex"); d.fragmentFunction = library.makeFunction(name: "tileFragment")
@@ -359,7 +396,7 @@ final class Mosaic {
         guard let pipeline = try? gpu.makeRenderPipelineState(descriptor: d) else { return nil }
         (self.gpu, self.commands, self.pipeline) = (gpu, commands, pipeline)
         CVMetalTextureCacheCreate(nil, nil, gpu, nil, &textures)
-        CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey: Self.width, kCVPixelBufferHeightKey: Self.height,
+        CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
                                            kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pool)
     }
 
@@ -373,7 +410,8 @@ final class Mosaic {
         }
     }
 
-    func draw(_ images: [CVPixelBuffer?]) -> CVPixelBuffer? {
+    /// Each picture with the part of it to show.
+    func draw(_ images: [(image: CVPixelBuffer?, crop: CGRect)]) -> CVPixelBuffer? {
         var made: CVPixelBuffer?
         guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let target = made,
               let canvas = texture(target, .bgra8Unorm, 0), let buffer = commands.makeCommandBuffer() else { return nil }
@@ -386,17 +424,18 @@ final class Mosaic {
         guard let e = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         e.setRenderPipelineState(pipeline)
         var keep = [canvas]         // textures have to live until the GPU is done
-        for (image, tile) in zip(images, Self.tiles(images.count)) {
-            guard let image else { continue }
+        for (source, tile) in zip(images, Self.tiles(images.count)) {
+            guard let image = source.image else { continue }
             let bgra = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA
             guard let a = texture(image, bgra ? .bgra8Unorm : .r8Unorm, 0) else { continue }
             let b = bgra ? nil : texture(image, .rg8Unorm, 1)
             keep.append(a); if let b { keep.append(b) }
             // The whole picture is shown, with black bars where its shape differs from the tile.
-            let shape = CGFloat(CVPixelBufferGetWidth(image)) / CGFloat(CVPixelBufferGetHeight(image)) * CGFloat(Self.height) / CGFloat(Self.width)
+            let shape = CGFloat(CVPixelBufferGetWidth(image)) / CGFloat(CVPixelBufferGetHeight(image)) * CGFloat(height) / CGFloat(width)
             let fit = tile.insetBy(dx: shape < tile.width / tile.height ? (tile.width - tile.height * shape) / 2 : 0, dy: shape > tile.width / tile.height ? (tile.height - tile.width / shape) / 2 : 0)
             let old = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String == kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String
-            var t = Tile(rect: SIMD4(Float(fit.minX), Float(fit.minY), Float(fit.width), Float(fit.height)), kind: bgra ? 0 : old ? 2 : 1)
+            var t = Tile(rect: SIMD4(Float(fit.minX), Float(fit.minY), Float(fit.width), Float(fit.height)),
+                         crop: SIMD4(Float(source.crop.minX), Float(source.crop.minY), Float(source.crop.width), Float(source.crop.height)), kind: bgra ? 0 : old ? 2 : 1)
             e.setVertexBytes(&t, length: MemoryLayout<Tile>.stride, index: 0); e.setFragmentBytes(&t, length: MemoryLayout<Tile>.stride, index: 0)
             e.setFragmentTexture(CVMetalTextureGetTexture(a), index: 0)
             e.setFragmentTexture(CVMetalTextureGetTexture(b ?? a), index: 1)
@@ -425,13 +464,15 @@ final class MultiCam: ObservableObject {
     @Published private(set) var saving = false
     @Published var saved: URL?
     @Published var error: String?
+    /// The camera shown large, by ID. Nil shows all of them.
+    @Published var solo: String? { didSet { let id = solo; draw.async { self.large = id } } }
     let mic = Mic(), preview = CALayer()
     var busy: Bool { since != nil || saving }
 
     private let p = Prefs.shared, draw = DispatchQueue(label: "grid", qos: .userInitiated)
     private var cameras: [AVCaptureDevice] = [], mics: [AVCaptureDevice] = [], using: [String: Quality] = [:], usingMic: String?
     private var began = CMTime.zero, open = false, onSaved: [() -> Void] = [], folder: URL?, names: [String: String] = [:], clock: Timer?, awake: NSObjectProtocol?
-    private var timer: DispatchSourceTimer?, sources: [Feed] = [], grid: Mosaic?, gridClip: Clip?, ticks = 0       // only on `draw`
+    private var timer: DispatchSourceTimer?, sources: [Feed] = [], grid: Mosaic?, big: Mosaic?, large: String?, gridClip: Clip?, ticks = 0, looking = false       // only on `draw`
     /// Off while the window is covered or minimized, so an unseen preview costs nothing.
     var visible = true { didSet { let v = visible; draw.async { self.shown = v } } }
     private var shown = true
@@ -467,22 +508,27 @@ final class MultiCam: ObservableObject {
         guard !busy else { return finish() }
         clock?.invalidate(); clock = nil
         feeds.forEach { $0.stop() }
-        feeds = []; using = [:]; status = [:]
+        feeds = []; using = [:]; status = [:]; solo = nil
         mic.run(nil); usingMic = nil
-        draw.async { self.timer?.cancel(); self.timer = nil; self.sources = [] }
+        draw.async { self.timer?.cancel(); self.timer = nil; self.sources = []; self.big = nil }
         preview.contents = nil
     }
 
     func devices(_ cameras: [AVCaptureDevice], _ mics: [AVCaptureDevice]) { (self.cameras, self.mics) = (cameras, mics); update() }
 
-    /// Settings are kept by name, because a USB camera gets another ID in another port. Two of the same model use their IDs.
-    private func key(_ d: AVCaptureDevice) -> String { Self.key(d.localizedName, d.uniqueID, among: cameras.map(\.localizedName)) }
-    static func key(_ name: String, _ id: String, among names: [String]) -> String { names.filter { $0 == name }.count > 1 ? id : name }
+    private func key(_ d: AVCaptureDevice) -> String { Prefs.key(d, among: cameras) }
 
     func isOn(_ d: AVCaptureDevice) -> Bool { p.multi[key(d)] ?? p.multi[d.uniqueID] ?? (d.deviceType != .deskViewCamera) }      // Desk View is a second picture from the same camera
     func turn(_ d: AVCaptureDevice, on: Bool) { p.multi[key(d)] = on; update() }
     func quality(_ d: AVCaptureDevice) -> String { p.quality[key(d)] ?? p.quality[d.uniqueID] ?? "" }
     func setQuality(_ d: AVCaptureDevice, _ id: String) { p.quality[key(d)] = id; update() }
+
+    func framing(_ d: AVCaptureDevice) -> Framing { p.framing(key(d)) }
+    func setFraming(_ d: AVCaptureDevice, _ f: Framing) {
+        objectWillChange.send()
+        p.setFraming(key(d), f)
+        feeds.first { $0.id == d.uniqueID }?.framing = f
+    }
 
     /// Brings the running cameras in line with the settings. During a recording nothing changes, so a file is never cut short.
     func update() {
@@ -491,7 +537,9 @@ final class MultiCam: ObservableObject {
         let wanted = cameras.filter(isOn)
         feeds.filter { f in !wanted.contains { $0.uniqueID == f.id } || !f.device.isConnected }.forEach { $0.stop(); using[$0.id] = nil }
         feeds = wanted.map { d in feeds.first { $0.id == d.uniqueID && $0.device.isConnected } ?? Feed(d) }
+        if let solo, !feeds.contains(where: { $0.id == solo }) { self.solo = nil }
         for f in feeds {
+            f.framing = framing(f.device)
             let list = f.device.qualities, q = list.first { $0.id == quality(f.device) } ?? Quality.automatic(list)
             if using[f.id] == nil || using[f.id] != q { using[f.id] = q; f.run(q) }
         }
@@ -506,13 +554,42 @@ final class MultiCam: ObservableObject {
         // A Mac that is getting hot needs the GPU for the recording more than for a smooth preview.
         let slow = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         let show = shown && (!slow || ticks % 3 == 0)
-        guard show || gridClip != nil, !sources.isEmpty, let image = grid?.draw(sources.map(\.latest)) else { return }
-        gridClip?.add(image, at: CMClockGetTime(hostClock))
+        sources.forEach { $0.glide() }
+        if ticks % 20 == 0 { look() }
+        let one = large.flatMap { id in sources.first { $0.id == id } }
+        var image: CVPixelBuffer?
+        if gridClip != nil || show && one == nil, !sources.isEmpty {
+            image = grid?.draw(sources.map { ($0.latest, $0.view) })
+            if let image { gridClip?.add(image, at: CMClockGetTime(hostClock)) }
+        }
         guard show else { return }
+        if let one, let latest = one.latest {       // in the camera's full size, to judge the quality
+            let (w, h) = (CVPixelBufferGetWidth(latest), CVPixelBufferGetHeight(latest))
+            if big?.width != w || big?.height != h { big = Mosaic(w, h) }
+            image = big?.draw([(latest, one.view)])
+        }
+        guard let image else { return }
         DispatchQueue.main.async { [preview] in
             CATransaction.begin(); CATransaction.setDisableActions(true)
             preview.contents = image
             CATransaction.commit()
+        }
+    }
+
+    /// Finds the face for every camera that is zoomed in and centers by itself.
+    private func look() {
+        let all = sources.filter { $0.framing.auto && $0.framing.zoom > 1.01 }.compactMap { f in f.latest.map { (f, $0) } }
+        guard !looking, !all.isEmpty else { return }
+        looking = true
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let faces = all.compactMap { f, image in Framing.face(in: image).map { (f, $0) } }
+            DispatchQueue.main.async { [self] in
+                for (f, at) in faces {
+                    var new = f.framing
+                    if new.auto, new.center(on: at) { setFraming(f.device, new) }
+                }
+                draw.async { self.looking = false }
+            }
         }
     }
 
@@ -534,7 +611,7 @@ final class MultiCam: ObservableObject {
             do { clip = try Clip(dir.appendingPathComponent("Grid.mov"), start: start, width: Mosaic.width, height: Mosaic.height, fps: Double(Mosaic.fps), channels: mic.channels) }
             catch { self.error = "Grid: \(error.localizedDescription)" }
         }
-        for f in feeds { f.record(to: dir.appendingPathComponent(names[f.id]! + ".mov"), from: start) }
+        for f in feeds { f.record(to: dir.appendingPathComponent(names[f.id]! + ".mov"), from: start, zoomed: p.multiZoom) }
         if mic.channels > 0 { mic.record(to: dir.appendingPathComponent("Microphone.wav"), from: start, grid: clip) }
         draw.async { self.gridClip = clip }
         since = Date() + 0.5
