@@ -138,24 +138,6 @@ struct MicBars: View {
     }
 }
 
-/// Shared by the gear button, the right-click menu and the menu bar icon.
-struct MirrorMenu: View {
-    @ObservedObject var cam: Camera
-    @ObservedObject var p = Prefs.shared
-    let openMulti: () -> Void, openSettings: () -> Void
-    var body: some View {
-        CameraPicker(cam: cam).pickerStyle(.inline)
-        MicPicker(cam: cam).pickerStyle(.menu)
-        Divider()
-        Toggle("Show as Window", isOn: p.$window)
-        Picker("Shape", selection: p.$mask) { ForEach(Mask.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.menu)
-        Divider()
-        Button("Record Several Cameras…", action: openMulti).disabled(cam.recordingSince != nil)
-        Button("Settings…", action: openSettings)
-        Button("Quit Eagle Mirror") { NSApp.terminate(nil) }
-    }
-}
-
 /// Sits inside the menu, which only takes AppKit views.
 struct ZoomSlider: View {
     @ObservedObject var p = Prefs.shared
