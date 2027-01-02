@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The window for recording several cameras at once.
 struct MultiView: View {
+    static let title = "Record Several Cameras"
     @ObservedObject var cam: Camera
     @ObservedObject var multi: MultiCam
     @ObservedObject var p = Prefs.shared
@@ -16,8 +17,7 @@ struct MultiView: View {
                     Text(e).font(.callout).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 }
             }.padding(12).frame(minWidth: 480, maxHeight: .infinity, alignment: .top)
-            Divider()
-            list.frame(width: 300)
+            if multi.solo == nil { Divider(); list.frame(width: 320) }
         }
         .frame(minHeight: 400)
         .onChange(of: p.mic) { multi.update() }
@@ -29,17 +29,21 @@ struct MultiView: View {
             LayerView(layer: multi.preview)
             if multi.feeds.isEmpty { Text("Turn on a camera to start").foregroundStyle(.white.opacity(0.7)) }
             GeometryReader { g in
-                let tiles = Mosaic.tiles(multi.feeds.count)
-                ForEach(Array(multi.feeds.enumerated()), id: \.element.id) { i, f in name(f, tiles[i], g.size) }
+                let shown = multi.solo == nil ? multi.feeds : multi.feeds.filter { $0.id == multi.solo }, tiles = Mosaic.tiles(shown.count)
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, f in tile(f, tiles[i], g.size) }
             }
         }
         .aspectRatio(16 / 9, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
-    private func name(_ f: Feed, _ t: CGRect, _ size: CGSize) -> some View {
-        Text(f.device.localizedName).font(.caption).lineLimit(1).foregroundStyle(.white)
-            .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.55), in: Capsule()).padding(8)
-            .frame(width: t.width * size.width, height: t.height * size.height, alignment: .bottomLeading)
+    /// A click shows one camera large, and another click all of them again.
+    private func tile(_ f: Feed, _ t: CGRect, _ size: CGSize) -> some View {
+        Button { multi.solo = multi.solo == nil ? f.id : nil } label: {
+            Label(f.device.localizedName, systemImage: multi.solo == nil ? "arrow.up.left.and.arrow.down.right" : "square.grid.2x2")
+                .font(.caption).lineLimit(1).foregroundStyle(.white)
+                .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.55), in: Capsule()).padding(8)
+                .frame(width: t.width * size.width, height: t.height * size.height, alignment: .bottomLeading).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(multi.solo == nil ? "Show \(f.device.localizedName) large" : "Show all cameras")
             .offset(x: t.minX * size.width, y: t.minY * size.height)
     }
 
@@ -59,7 +63,10 @@ struct MultiView: View {
             if p.mic != "none" {
                 MicBars(level: { multi.mic.level }, count: 9).padding(.horizontal, 8).frame(height: 24).background(.black.opacity(0.7), in: Capsule())
             }
+            if let id = multi.solo, let s = multi.status[id] { Text(s).foregroundStyle(.secondary).monospacedDigit() }
             Spacer()
+            if multi.solo != nil { Button("All Cameras") { multi.solo = nil } }
+            Button { NSApp.windows.first { $0.title == MultiView.title }?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.help("Full screen")
             if let url = multi.saved, !multi.busy { Button("Show Files") { NSWorkspace.shared.open(url) } }
         }
     }
@@ -76,29 +83,21 @@ struct MultiView: View {
                                 Text(s).monospacedDigit().foregroundStyle(s.hasPrefix("No picture") || s == "Disconnected" ? .orange : .secondary)
                             }
                         }
-                        if multi.isOn(d) { QualityPicker(device: d, multi: multi) }
+                        .disabled(multi.busy)
+                        if multi.isOn(d) {
+                            QualityPicker(device: d, most: 2160, chosen: Binding { multi.quality(d) } set: { multi.setQuality(d, $0) }).disabled(multi.busy)
+                            FramingControls(framing: Binding { multi.framing(d) } set: { multi.setFraming(d, $0) })
+                        }
                     }
                 }
                 if cam.cameras.isEmpty { Text("No camera found").foregroundStyle(.secondary) }
-            }.disabled(multi.busy)
+            }
             Section("Sound") { MicPicker(cam: cam) }.disabled(multi.busy)
             Section {
-                Toggle(isOn: p.$multiGrid) { Text("Also save a grid video"); Text("All cameras in one picture, with sound") }
+                Toggle(isOn: p.$multiGrid) { Text("Also save a grid video"); Text("All cameras in one picture, as zoomed, with sound") }
+                Toggle(isOn: p.$multiZoom) { Text("Zoom in the camera files too"); Text("Off saves each camera's full original picture") }
             }.disabled(multi.busy)
         }.formStyle(.grouped)
-    }
-}
-
-struct QualityPicker: View {
-    let device: AVCaptureDevice
-    @ObservedObject var multi: MultiCam
-    var body: some View {
-        let list = device.qualities
-        Picker("Quality", selection: Binding { list.contains { $0.id == multi.quality(device) } ? multi.quality(device) : "" } set: { multi.setQuality(device, $0) }) {
-            Text("Automatic" + (Quality.automatic(list).map { " (\($0.label))" } ?? "")).tag("")
-            Divider()
-            ForEach(list, id: \.id) { Text($0.label).tag($0.id) }
-        }.labelsHidden()
     }
 }
 
