@@ -49,7 +49,6 @@ struct SettingsView: View {
                     ForEach(NSScreen.screens.map(\.localizedName), id: \.self) { Text($0).tag($0) }
                 }.disabled(p.manual)
                 toggle("Manual position", "Drag the window anywhere and it stays there", p.$manual)
-                Toggle("Lock aspect ratio", isOn: p.$lockAspect)
             }.disabled(!p.window)
             Section {
                 Toggle("Keep window in front", isOn: p.$inFront).disabled(!p.window)
