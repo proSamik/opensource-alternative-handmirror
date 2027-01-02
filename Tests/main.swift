@@ -27,6 +27,15 @@ p.rotation = 0; p.mask = .circle; i = Snap.render(source, p)!
 check(i.width == 200 && i.height == 200 && at(i, 0.02, 0.02).alphaComponent < 0.1 && at(i, 0.5, 0.9).alphaComponent > 0.9, "circle has clear corners")
 p.mask = .normal; p.zoom = 3; i = Snap.render(source, p)!
 check(red(at(i, 0.45, 0.4)) && !red(at(i, 0.55, 0.4)), "zoom keeps the center")
+// The picture is flipped in the mirror but not in the file, so "right" in the mirror is the left of the file.
+p.framing = Framing(zoom: 2, x: 1, y: -1, auto: false); i = Snap.render(source, p)!
+check(red(at(i, 0.05, 0.05)) && red(at(i, 0.95, 0.95)), "zoom shows the part chosen in the mirror")
+p.framing = Framing()
+var f = Framing(zoom: 2)
+check(!f.center(on: CGPoint(x: 0.52, y: 0.5)) && f.center(on: CGPoint(x: 0.6, y: 0.4)) && abs(f.crop.midX - 0.6) < 0.001 && abs(f.crop.midY - 0.4) < 0.001, "centers on a face, but not for a small movement")
+check(f.center(on: CGPoint(x: 0.99, y: 0.5)) && f.crop.maxX <= 1.0001 && !f.center(on: CGPoint(x: 0.99, y: 0.5)), "stops at the edge of the picture")
+let corner = Snap.shown(CGPoint(x: 0.1, y: 0.2), CGSize(width: 1920, height: 1080), rotation: 90, mirrored: false, cut: false)
+check(abs(corner.x - 0.8) < 0.001 && abs(corner.y - 0.1) < 0.001 && Snap.shown(CGPoint(x: 0.1, y: 0.2), CGSize(width: 1920, height: 1080), rotation: 0, mirrored: true, cut: false).x == 0.9, "a face is found in a turned or flipped mirror")
 p.zoom = 1; p.snapFrame = true; p.snapDate = true; i = Snap.render(source, p)!
 check(i.width > 400 && i.height > 200 && at(i, 0.01, 0.01).whiteComponentSafe > 0.9, "frame and date")
 p.snapFrame = false; p.snapDate = false
@@ -34,10 +43,11 @@ p.snapFrame = false; p.snapDate = false
 // Several cameras: quality list, tiles, colors, and files that line up.
 let modes = Quality.list([(1920, 1080, 15, 30), (1280, 720, 60, 60), (3840, 2160, 15, 15), (1920, 1080, 5, 5), (320, 240, 30, 30), (1280, 960, 29.97, 29.97)])
 check(modes.first?.label == "4K, 15 fps" && !modes.contains { $0.width == 320 } && modes.contains { $0.fps == 29.97 }, "quality list")
+check(Quality.automatic(Quality.list([(1080, 1920, 30, 30), (1920, 1080, 30, 30), (3840, 2160, 30, 30)]), most: 1080)?.label == "1080p, 30 fps" && Quality(width: 1080, height: 1920, fps: 30).label == "1080p vertical, 30 fps", "a camera that lists vertical first still opens wide")
 check(Quality.automatic(modes)?.label == "1080p, 30 fps", "automatic quality prefers smooth over large")
 check(Quality.automatic(Quality.list([(1920, 1080, 60, 60)]))?.fps == 60, "a camera with one fixed rate keeps it")
 check(MultiCam.names([("a", "Cam"), ("b", "Cam"), ("c", "Grid"), ("d", "A/B")]) == ["a": "Cam", "b": "Cam 2", "c": "Grid 2", "d": "A-B"], "file names are safe and never repeat")
-check(MultiCam.key("LG", "port 1", among: ["LG", "Mac"]) == MultiCam.key("LG", "port 2", among: ["LG"]) && MultiCam.key("LG", "1", among: ["LG", "LG"]) != MultiCam.key("LG", "2", among: ["LG", "LG"]), "a camera keeps its settings in another port")
+check(Prefs.key("LG", "port 1", among: ["LG", "Mac"]) == Prefs.key("LG", "port 2", among: ["LG"]) && Prefs.key("LG", "1", among: ["LG", "LG"]) != Prefs.key("LG", "2", among: ["LG", "LG"]), "a camera keeps its settings in another port")
 check((1...9).allSatisfy { n in let t = Mosaic.tiles(n); return t.count == n && t.allSatisfy { $0.minX > -0.001 && $0.maxX < 1.001 && $0.maxY < 1.001 } } && Mosaic.tiles(3)[2].midX == 0.5, "tiles")
 func buffer(_ format: OSType, _ fill: (CVPixelBuffer) -> Void) -> CVPixelBuffer {
     var b: CVPixelBuffer?
@@ -54,7 +64,8 @@ let blueBGRA = buffer(kCVPixelFormatType_32BGRA) { b in
     let c = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self)
     for i in 0..<CVPixelBufferGetBytesPerRow(b) * 720 { c[i] = [255, 0, 0, 255][i % 4] }
 }
-if let mosaic = Mosaic(), let out = mosaic.draw([redYUV, blueBGRA]) {
+let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+if let mosaic = Mosaic(), let out = mosaic.draw([(redYUV, whole), (blueBGRA, whole)]) {
     CVPixelBufferLockBaseAddress(out, .readOnly)
     func bgr(_ x: Int, _ y: Int) -> [Int] { let c = CVPixelBufferGetBaseAddress(out)!.assumingMemoryBound(to: UInt8.self) + y * CVPixelBufferGetBytesPerRow(out) + x * 4; return (0..<3).map { Int(c[$0]) } }
     let l = bgr(480, 540), r = bgr(1440, 540), top = bgr(480, 100)
