@@ -43,7 +43,7 @@ struct Preview: NSViewRepresentable {
 struct MirrorView: View {
     @ObservedObject var cam: Camera
     @ObservedObject var p = Prefs.shared
-    let close: () -> Void, expand: () -> Void, openSettings: () -> Void
+    let close: () -> Void, expand: () -> Void, showMenu: () -> Void
     @State private var hover = false
 
     var body: some View { GeometryReader { content(edge: p.mask == .circle ? $0.size.width * 0.15 : 12) }.ignoresSafeArea() }
@@ -61,13 +61,12 @@ struct MirrorView: View {
             }
             controls.padding(edge).opacity(hover || cam.recordingSince != nil ? 1 : 0)
             if p.micCheck, !p.micHover || hover, cam.recordingSince == nil {
-                MicBars(cam: cam, count: 5).frame(width: 34, height: 28).background(.black.opacity(0.55), in: Capsule()).padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                MicBars(level: { cam.micLevel }, count: 5).frame(width: 34, height: 28).background(.black.opacity(0.55), in: Capsule()).padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
         .clipShape(shape)
         .contentShape(shape)
         .onHover { hover = $0 }
-        .contextMenu { MirrorMenu(cam: cam, openSettings: openSettings) }
     }
 
     private var shape: AnyShape {
@@ -84,9 +83,7 @@ struct MirrorView: View {
                 round("xmark", "Close", close)
                 round("arrow.up.left.and.arrow.down.right", "Fill the screen, or go back", expand)
                 Spacer()
-                Menu { MirrorMenu(cam: cam, openSettings: openSettings) } label: { Image(systemName: "gearshape.fill").foregroundStyle(.white) }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                    .frame(width: 28, height: 28).background(.black.opacity(0.55), in: Circle()).help("Cameras and settings")
+                round("gearshape.fill", "Cameras and settings", showMenu)
             }
             Spacer()
             if p.reactions, let d = cam.device, d.canPerformReactionEffects {
@@ -100,11 +97,9 @@ struct MirrorView: View {
             HStack(spacing: 10) {
                 if let start = cam.recordingSince {
                     TimelineView(.periodic(from: start, by: 1)) { t in
-                        let s = max(0, Int(t.date.timeIntervalSince(start)))
                         HStack(spacing: 7) {
-                            Text(s < 3600 ? String(format: "%02d:%02d", s / 60, s % 60) : String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60))
-                                .monospacedDigit()
-                            if cam.hasMic { MicBars(cam: cam, count: 9) } else { Image(systemName: "mic.slash.fill").font(.system(size: 11)).help("Recording without sound") }
+                            Text(clockText(t.date.timeIntervalSince(start))).monospacedDigit()
+                            if cam.hasMic { MicBars(level: { cam.micLevel }, count: 9) } else { Image(systemName: "mic.slash.fill").font(.system(size: 11)).help("Recording without sound") }
                         }.foregroundStyle(.white).padding(.horizontal, 10).frame(height: 28).background(.black.opacity(0.55), in: Capsule())
                     }
                 }
@@ -128,17 +123,17 @@ struct MirrorView: View {
 
 /// The last few microphone levels, newest on the right.
 struct MicBars: View {
-    let cam: Camera
+    let level: () -> Double
     @State private var levels: [Double]
     @State private var clock = Timer.publish(every: 1 / 15, on: .main, in: .common).autoconnect()
-    init(cam: Camera, count: Int) { self.cam = cam; _levels = State(initialValue: Array(repeating: 0, count: count)) }
+    init(level: @escaping () -> Double, count: Int) { self.level = level; _levels = State(initialValue: Array(repeating: 0, count: count)) }
     var body: some View {
         HStack(spacing: 2) {
             ForEach(levels.indices, id: \.self) { i in
                 Capsule().fill(levels[i] > 0.05 ? .white : .white.opacity(0.4)).frame(width: 3, height: 3 + 15 * levels[i])
             }
         }.frame(height: 18)
-        .onReceive(clock) { _ in levels.removeFirst(); levels.append(cam.micLevel) }
+        .onReceive(clock) { _ in levels.removeFirst(); levels.append(level()) }
         .accessibilityElement().accessibilityLabel("Microphone level")
     }
 }
@@ -147,7 +142,7 @@ struct MicBars: View {
 struct MirrorMenu: View {
     @ObservedObject var cam: Camera
     @ObservedObject var p = Prefs.shared
-    let openSettings: () -> Void
+    let openMulti: () -> Void, openSettings: () -> Void
     var body: some View {
         CameraPicker(cam: cam).pickerStyle(.inline)
         MicPicker(cam: cam).pickerStyle(.menu)
@@ -155,8 +150,21 @@ struct MirrorMenu: View {
         Toggle("Show as Window", isOn: p.$window)
         Picker("Shape", selection: p.$mask) { ForEach(Mask.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.menu)
         Divider()
+        Button("Record Several Cameras…", action: openMulti).disabled(cam.recordingSince != nil)
         Button("Settings…", action: openSettings)
         Button("Quit Eagle Mirror") { NSApp.terminate(nil) }
+    }
+}
+
+/// Sits inside the menu, which only takes AppKit views.
+struct ZoomSlider: View {
+    @ObservedObject var p = Prefs.shared
+    var body: some View {
+        HStack {
+            Text("Zoom")
+            Slider(value: p.$zoom, in: 1...3).controlSize(.small).accessibilityLabel("Zoom")
+            Text(String(format: "%.1f×", p.zoom)).monospacedDigit().frame(width: 34, alignment: .trailing)
+        }.font(.system(size: 13)).padding(.leading, 30).padding(.trailing, 14)
     }
 }
 
