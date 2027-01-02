@@ -51,45 +51,22 @@ struct FramingControls: View {
     }
 }
 
-/// The same controls for the menu. AppKit sliders, because those work while a menu is open.
-final class FramingMenu: NSView {
-    private let p = Prefs.shared, zoom = NSSlider(), x = NSSlider(), y = NSSlider(), number = NSTextField(labelWithString: ""), presets = NSSegmentedControl()
+/// Zoom presets for the menu. Exact zoom and the position are in Settings.
+final class ZoomMenu: NSView {
+    private let p = Prefs.shared, presets = NSSegmentedControl()
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 112))
+        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 28))
         autoresizingMask = .width
-        for (row, (title, slider, range)) in [("Zoom", zoom, Framing.zooms), ("Left, right", x, -1...1), ("Up, down", y, -1...1)].enumerated() {
-            let label = NSTextField(labelWithString: title), top: CGFloat = row == 0 ? 86 : row == 1 ? 30 : 4
-            label.font = .menuFont(ofSize: 0); label.frame = NSRect(x: 30, y: top, width: 80, height: 20)
-            slider.minValue = range.lowerBound; slider.maxValue = range.upperBound
-            slider.controlSize = .small; slider.isContinuous = true; slider.target = self; slider.action = #selector(moved)
-            slider.setAccessibilityLabel(title)
-            slider.frame = NSRect(x: 104, y: top, width: row == 0 ? 102 : 142, height: 20); slider.autoresizingMask = .width
-            addSubview(label); addSubview(slider)
-        }
-        number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular); number.alignment = .right
-        number.frame = NSRect(x: 208, y: 86, width: 40, height: 18); number.autoresizingMask = .minXMargin
-        addSubview(number)
+        let label = NSTextField(labelWithString: "Zoom")
+        label.font = .menuFont(ofSize: 0); label.frame = NSRect(x: 30, y: 4, width: 50, height: 20)
         presets.segmentCount = Framing.presets.count
         for (i, z) in Framing.presets.enumerated() { presets.setLabel("\(z.formatted())×", forSegment: i) }
         presets.trackingMode = .selectOne; presets.segmentDistribution = .fillEqually; presets.controlSize = .small
-        presets.target = self; presets.action = #selector(preset)
-        presets.frame = NSRect(x: 28, y: 58, width: 220, height: 22); presets.autoresizingMask = .width
-        addSubview(presets)
-        show()
+        presets.target = self; presets.action = #selector(preset); presets.setAccessibilityLabel("Zoom")
+        presets.selectedSegment = Framing.presets.firstIndex { abs($0 - p.zoom) < 0.01 } ?? -1
+        presets.frame = NSRect(x: 84, y: 4, width: 164, height: 20); presets.autoresizingMask = .width
+        addSubview(label); addSubview(presets)
     }
     required init?(coder: NSCoder) { fatalError() }
-
-    private func show() {
-        let f = p.framing
-        (zoom.doubleValue, x.doubleValue, y.doubleValue) = (f.zoom, f.x, f.y)
-        (x.isEnabled, y.isEnabled) = (f.zoom > 1.01, f.zoom > 1.01)
-        number.stringValue = String(format: "%.1f×", f.zoom)
-        presets.selectedSegment = Framing.presets.firstIndex { abs($0 - f.zoom) < 0.01 } ?? -1
-    }
-    @objc private func moved(_ s: NSSlider) {
-        var f = p.framing
-        if s === zoom { f.zoom = s.doubleValue } else { (f.x, f.y, f.auto) = (x.doubleValue, y.doubleValue, false) }
-        p.framing = f; show()
-    }
-    @objc private func preset() { p.framing.zoom = Framing.presets[presets.selectedSegment]; show() }
+    @objc private func preset() { p.zoom = Framing.presets[presets.selectedSegment] }
 }
