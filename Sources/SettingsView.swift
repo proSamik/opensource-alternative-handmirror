@@ -7,7 +7,7 @@ struct SettingsView: View {
     let openMulti: () -> Void, moveIcon: (_ right: Bool) -> Void
     @State var tab: String? = "General"
     @State private var login = SMAppService.mainApp.status == .enabled
-    static let tabs = [("General", "gearshape"), ("Snaps", "camera"), ("Recording", "record.circle"), ("Window", "macwindow"), ("Mask", "circle.square"),
+    static let tabs = [("General", "gearshape"), ("Snaps", "camera"), ("Recording", "record.circle"), ("Window", "macwindow"), ("Zoom & Mask", "plus.magnifyingglass"),
                        ("Notch Trigger", "menubar.rectangle"), ("Mic Check", "waveform"), ("Reactions", "hands.sparkles"), ("Icons", "app.badge")]
     static let barIcons = ["web.camera", "person.crop.square", "camera", "camera.aperture", "circle.circle", "video", "eye", "face.smiling", "mirror.side.left", "sparkles"]
 
@@ -48,7 +48,7 @@ struct SettingsView: View {
                     Text("Where the pointer is").tag("")
                     ForEach(NSScreen.screens.map(\.localizedName), id: \.self) { Text($0).tag($0) }
                 }.disabled(p.manual)
-                toggle("Manual position", "Drag the window anywhere and it stays there", p.$manual)
+                toggle("Manual position", "Drag the window by its top edge and it stays there", p.$manual)
             }.disabled(!p.window)
             Section {
                 Toggle("Keep window in front", isOn: p.$inFront).disabled(!p.window)
@@ -59,9 +59,11 @@ struct SettingsView: View {
                     Button("Open…", action: openMulti).disabled(cam.recordingSince != nil)
                 } label: { Text("Record several cameras"); Text("Every camera in its own file, with one microphone") }
             }
-        case "Mask":
+        case "Zoom & Mask":
+            Section {
+                FramingControls(framing: Binding { p.framing } set: { p.framing = $0 })
+            } footer: { Text("You can also pinch on the mirror to zoom and drag the picture to move it.") }
             Picker("Mask style", selection: p.$mask) { ForEach(Mask.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
-            LabeledContent("Zoom") { HStack { Slider(value: p.$zoom, in: 1...3); Text(String(format: "%.1f×", p.zoom)).monospacedDigit().frame(width: 40) } }
             Picker("Rotation", selection: p.$rotation) { ForEach([0, 90, 180, 270], id: \.self) { Text("\($0)°") } }.pickerStyle(.segmented)
         case "Notch Trigger":
             toggle("Enable notch trigger", "Click the notch to open or close the mirror", p.$notch)
@@ -95,6 +97,7 @@ struct SettingsView: View {
             }.disabled(!p.dock)
         default:
             CameraPicker(cam: cam)
+            if let d = cam.pick() { QualityPicker(device: d, most: 1080, chosen: Binding { p.quality[Prefs.key(d, among: cam.cameras)] ?? "" } set: { cam.setQuality(d, $0) }).disabled(cam.recordingSince != nil) }
             Section {
                 toggle("Flip the preview", "Shows you the way a mirror does", p.$mirror)
                 toggle("Flip saved snaps and recordings", "Off means text in the picture stays readable", p.$mirrorSaved)
