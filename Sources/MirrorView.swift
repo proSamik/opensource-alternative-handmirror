@@ -4,37 +4,70 @@ import SwiftUI
 
 struct Preview: NSViewRepresentable {
     let session: AVCaptureSession
-    let mirror: Bool, zoom: Double, rotation: Int
+    let mirror: Bool, framing: Framing, rotation: Int
     let setup: Int      // changes when the session is rebuilt, because a new connection forgets its flip setting
 
     final class V: NSView {
         let video = AVCaptureVideoPreviewLayer()
-        var zoom = 1.0, rotation = 0
+        var framing = Framing(), rotation = 0, smooth = false
         init(_ s: AVCaptureSession) {
             super.init(frame: .zero)
             wantsLayer = true
             video.session = s
             video.videoGravity = .resizeAspectFill
             layer?.addSublayer(video)
+            // SwiftUI does not redraw while a menu is open, and the zoom slider is in one.
+            watcher = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.follow() }
+        }
+        deinit { if let watcher { NotificationCenter.default.removeObserver(watcher) } }
+        private var watcher: NSObjectProtocol?
+        private func follow() {
+            let new = Prefs.shared.framing
+            guard new != framing else { return }
+            smooth = new.auto && new.zoom == framing.zoom       // glide when following a face
+            framing = new; arrange()
         }
         required init?(coder: NSCoder) { fatalError() }
-        override var mouseDownCanMoveWindow: Bool { true }
+        // Drag the top of a window, or anywhere while it is not zoomed in, to move it. Drag a zoomed picture to move the picture.
+        override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+        private var panning = false, at = NSPoint.zero
+        override func mouseDown(with e: NSEvent) {
+            let p = Prefs.shared
+            at = e.locationInWindow
+            panning = p.zoom > 1.01 && !(p.window && convert(e.locationInWindow, from: nil).y > bounds.height - 48)
+            if !panning, p.window { window?.performDrag(with: e) }
+        }
+        override func mouseDragged(with e: NSEvent) {
+            guard panning else { return }
+            var f = Prefs.shared.framing
+            guard f.zoom > 1.01 else { return }
+            func move(_ v: Double, _ by: CGFloat, _ size: CGFloat) -> Double { max(-1, min(1, v - 2 * by / (size * (f.zoom - 1)))) }
+            let now = e.locationInWindow
+            (f.x, f.y, f.auto) = (move(f.x, now.x - at.x, bounds.width), move(f.y, at.y - now.y, bounds.height), false)
+            at = now
+            Prefs.shared.framing = f
+        }
+        /// Pinch on a trackpad.
+        override func magnify(with e: NSEvent) { let z = Framing.zooms; Prefs.shared.zoom = min(z.upperBound, max(z.lowerBound, Prefs.shared.zoom * (1 + e.magnification))) }
         // The GPU does the zoom and rotation, so they cost nothing per frame.
         override func layout() {
             super.layout()
-            CATransaction.begin(); CATransaction.setDisableActions(true)
+            arrange()
+        }
+        private func arrange() {
+            CATransaction.begin(); CATransaction.setDisableActions(!smooth); CATransaction.setAnimationDuration(0.5)
+            smooth = false
             let turned = rotation % 180 != 0
-            video.setAffineTransform(.identity)
             video.bounds = CGRect(x: 0, y: 0, width: turned ? bounds.height : bounds.width, height: turned ? bounds.width : bounds.height)
-            video.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            video.setAffineTransform(CGAffineTransform(rotationAngle: -CGFloat(rotation) * .pi / 180).scaledBy(x: zoom, y: zoom))
+            video.position = CGPoint(x: bounds.midX - framing.x * bounds.width * (framing.zoom - 1) / 2, y: bounds.midY + framing.y * bounds.height * (framing.zoom - 1) / 2)
+            video.setAffineTransform(CGAffineTransform(rotationAngle: -CGFloat(rotation) * .pi / 180).scaledBy(x: framing.zoom, y: framing.zoom))
             CATransaction.commit()
         }
     }
     func makeNSView(context: Context) -> V { V(session) }
     func updateNSView(_ v: V, context: Context) {
         // A flipped picture has to turn the other way to end up upright, so saved files match the preview.
-        (v.zoom, v.rotation) = (zoom, mirror ? -rotation : rotation)
+        (v.framing, v.rotation) = (framing, mirror ? -rotation : rotation)
         if let c = v.video.connection, c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = mirror }
         v.needsLayout = true
     }
@@ -52,7 +85,7 @@ struct MirrorView: View {
     private func content(edge: CGFloat) -> some View {
         ZStack {
             Color.black
-            Preview(session: cam.session, mirror: p.mirror, zoom: p.zoom, rotation: p.rotation, setup: cam.setup)
+            Preview(session: cam.session, mirror: p.mirror, framing: p.framing, rotation: p.rotation, setup: cam.setup)
             if cam.flash { Color.white }
             if let e = cam.error {
                 Text(e).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center)
@@ -138,18 +171,6 @@ struct MicBars: View {
     }
 }
 
-/// Sits inside the menu, which only takes AppKit views.
-struct ZoomSlider: View {
-    @ObservedObject var p = Prefs.shared
-    var body: some View {
-        HStack {
-            Text("Zoom")
-            Slider(value: p.$zoom, in: 1...3).controlSize(.small).accessibilityLabel("Zoom")
-            Text(String(format: "%.1f×", p.zoom)).monospacedDigit().frame(width: 34, alignment: .trailing)
-        }.font(.system(size: 13)).padding(.leading, 30).padding(.trailing, 14)
-    }
-}
-
 struct CameraPicker: View {
     @ObservedObject var cam: Camera
     @ObservedObject var p = Prefs.shared
@@ -160,6 +181,19 @@ struct CameraPicker: View {
             ForEach(cam.cameras, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
             if p.camera != "", !cam.cameras.contains(where: { $0.uniqueID == p.camera }) { Text("Last Camera (not connected)").tag(p.camera) }
         }.disabled(cam.recordingSince != nil)
+    }
+}
+
+struct QualityPicker: View {
+    let device: AVCaptureDevice, most: Int
+    @Binding var chosen: String
+    var body: some View {
+        let list = device.qualities
+        Picker("Quality", selection: Binding { list.contains { $0.id == chosen } ? chosen : "" } set: { chosen = $0 }) {
+            Text("Automatic" + (Quality.automatic(list, most: most).map { " (\($0.label))" } ?? "")).tag("")
+            Divider()
+            ForEach(list, id: \.id) { Text($0.label).tag($0.id) }
+        }
     }
 }
 
