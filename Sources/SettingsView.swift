@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var cam: Camera
     @ObservedObject var p = Prefs.shared
+    let openMulti: () -> Void, moveIcon: (_ right: Bool) -> Void
     @State var tab: String? = "General"
     @State private var login = SMAppService.mainApp.status == .enabled
     static let tabs = [("General", "gearshape"), ("Snaps", "camera"), ("Recording", "record.circle"), ("Window", "macwindow"), ("Mask", "circle.square"),
@@ -54,6 +55,11 @@ struct SettingsView: View {
                 Toggle("Keep window in front", isOn: p.$inFront).disabled(!p.window)
                 toggle("Close when you click elsewhere", "Off keeps the mirror open until you click its icon again", p.$closeUnfocused)
             }
+            Section("Advanced") {
+                LabeledContent {
+                    Button("Open…", action: openMulti).disabled(cam.recordingSince != nil)
+                } label: { Text("Record several cameras"); Text("Every camera in its own file, with one microphone") }
+            }
         case "Mask":
             Picker("Mask style", selection: p.$mask) { ForEach(Mask.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented)
             LabeledContent("Zoom") { HStack { Slider(value: p.$zoom, in: 1...3); Text(String(format: "%.1f×", p.zoom)).monospacedDigit().frame(width: 40) } }
@@ -78,6 +84,10 @@ struct SettingsView: View {
                     ForEach(Self.barIcons, id: \.self) { n in choice(p.barIcon == n) { p.barIcon = n } label: { Image(systemName: n).font(.title3) } }
                 }
             }
+            LabeledContent {
+                Button("Left End") { moveIcon(false) }
+                Button("Right End") { moveIcon(true) }
+            } label: { Text("Move the menu bar icon"); Text("The notch hides icons from the left first. You can also hold ⌘ and drag it.") }
             Toggle("Show icon in the Dock", isOn: p.$dock)
             LabeledContent("App icon") {
                 HStack { ForEach(0..<AppIcon.count, id: \.self) { i in
