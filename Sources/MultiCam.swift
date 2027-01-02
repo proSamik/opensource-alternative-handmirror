@@ -475,10 +475,14 @@ final class MultiCam: ObservableObject {
 
     func devices(_ cameras: [AVCaptureDevice], _ mics: [AVCaptureDevice]) { (self.cameras, self.mics) = (cameras, mics); update() }
 
-    func isOn(_ d: AVCaptureDevice) -> Bool { p.multi[d.uniqueID] ?? (d.deviceType != .deskViewCamera) }      // Desk View is a second picture from the same camera
-    func turn(_ d: AVCaptureDevice, on: Bool) { p.multi[d.uniqueID] = on; update() }
-    func quality(_ d: AVCaptureDevice) -> String { p.quality[d.uniqueID] ?? "" }
-    func setQuality(_ d: AVCaptureDevice, _ id: String) { p.quality[d.uniqueID] = id == "" ? nil : id; update() }
+    /// Settings are kept by name, because a USB camera gets another ID in another port. Two of the same model use their IDs.
+    private func key(_ d: AVCaptureDevice) -> String { Self.key(d.localizedName, d.uniqueID, among: cameras.map(\.localizedName)) }
+    static func key(_ name: String, _ id: String, among names: [String]) -> String { names.filter { $0 == name }.count > 1 ? id : name }
+
+    func isOn(_ d: AVCaptureDevice) -> Bool { p.multi[key(d)] ?? p.multi[d.uniqueID] ?? (d.deviceType != .deskViewCamera) }      // Desk View is a second picture from the same camera
+    func turn(_ d: AVCaptureDevice, on: Bool) { p.multi[key(d)] = on; update() }
+    func quality(_ d: AVCaptureDevice) -> String { p.quality[key(d)] ?? p.quality[d.uniqueID] ?? "" }
+    func setQuality(_ d: AVCaptureDevice, _ id: String) { p.quality[key(d)] = id; update() }
 
     /// Brings the running cameras in line with the settings. During a recording nothing changes, so a file is never cut short.
     func update() {
