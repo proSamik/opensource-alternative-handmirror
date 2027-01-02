@@ -31,6 +31,83 @@ p.zoom = 1; p.snapFrame = true; p.snapDate = true; i = Snap.render(source, p)!
 check(i.width > 400 && i.height > 200 && at(i, 0.01, 0.01).whiteComponentSafe > 0.9, "frame and date")
 p.snapFrame = false; p.snapDate = false
 
+// Several cameras: quality list, tiles, colors, and files that line up.
+let modes = Quality.list([(1920, 1080, 15, 30), (1280, 720, 60, 60), (3840, 2160, 15, 15), (1920, 1080, 5, 5), (320, 240, 30, 30), (1280, 960, 29.97, 29.97)])
+check(modes.first?.label == "4K, 15 fps" && !modes.contains { $0.width == 320 } && modes.contains { $0.fps == 29.97 }, "quality list")
+check(Quality.automatic(modes)?.label == "1080p, 30 fps", "automatic quality prefers smooth over large")
+check(Quality.automatic(Quality.list([(1920, 1080, 60, 60)]))?.fps == 60, "a camera with one fixed rate keeps it")
+check(MultiCam.names([("a", "Cam"), ("b", "Cam"), ("c", "Grid"), ("d", "A/B")]) == ["a": "Cam", "b": "Cam 2", "c": "Grid 2", "d": "A-B"], "file names are safe and never repeat")
+check((1...9).allSatisfy { n in let t = Mosaic.tiles(n); return t.count == n && t.allSatisfy { $0.minX > -0.001 && $0.maxX < 1.001 && $0.maxY < 1.001 } } && Mosaic.tiles(3)[2].midX == 0.5, "tiles")
+func buffer(_ format: OSType, _ fill: (CVPixelBuffer) -> Void) -> CVPixelBuffer {
+    var b: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 1280, 720, format, [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &b)
+    CVPixelBufferLockBaseAddress(b!, []); fill(b!); CVPixelBufferUnlockBaseAddress(b!, [])
+    return b!
+}
+let redYUV = buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) { b in        // pure red in BT.709
+    memset(CVPixelBufferGetBaseAddressOfPlane(b, 0)!, 63, CVPixelBufferGetBytesPerRowOfPlane(b, 0) * 720)
+    let c = CVPixelBufferGetBaseAddressOfPlane(b, 1)!.assumingMemoryBound(to: UInt8.self)
+    for i in 0..<CVPixelBufferGetBytesPerRowOfPlane(b, 1) * 360 { c[i] = i % 2 == 0 ? 102 : 240 }
+}
+let blueBGRA = buffer(kCVPixelFormatType_32BGRA) { b in
+    let c = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self)
+    for i in 0..<CVPixelBufferGetBytesPerRow(b) * 720 { c[i] = [255, 0, 0, 255][i % 4] }
+}
+if let mosaic = Mosaic(), let out = mosaic.draw([redYUV, blueBGRA]) {
+    CVPixelBufferLockBaseAddress(out, .readOnly)
+    func bgr(_ x: Int, _ y: Int) -> [Int] { let c = CVPixelBufferGetBaseAddress(out)!.assumingMemoryBound(to: UInt8.self) + y * CVPixelBufferGetBytesPerRow(out) + x * 4; return (0..<3).map { Int(c[$0]) } }
+    let l = bgr(480, 540), r = bgr(1440, 540), top = bgr(480, 100)
+    CVPixelBufferUnlockBaseAddress(out, .readOnly)
+    check(l[2] > 245 && l[0] < 10 && l[1] < 10 && r == [255, 0, 0] && top == [0, 0, 0], "Metal draws both picture formats, \(l) \(r)")
+} else { print("skip   Metal: no GPU here") }
+
+let dir0 = URL(fileURLWithPath: CommandLine.arguments[1]), t0 = CMTime(value: 1000, timescale: 1)
+func t(_ s: Double) -> CMTime { t0 + CMTime(seconds: s, preferredTimescale: 90_000) }
+func length(_ url: URL) -> Double { CMTimeGetSeconds(AVURLAsset(url: url).duration) }
+func waitFor(_ body: (@escaping () -> Void) -> Void) { let s = DispatchSemaphore(value: 0); body { s.signal() }; _ = s.wait(timeout: .now() + 15) }
+let clipURL = dir0.appendingPathComponent("clip.mov"), clip = try! Clip(clipURL, start: t0, width: 1280, height: 720, fps: 30)
+for i in 0..<30 { clip.add(redYUV, at: t(0.4 + Double(i) / 30)); Thread.sleep(forTimeInterval: 0.01) }        // starts late, and the camera is unplugged after 1.4 s
+waitFor { done in clip.finish(at: t(33)) { e in check(e == nil, "movie closes \(e?.localizedDescription ?? "")"); done() } }
+check(abs(AVURLAsset(url: clipURL).tracks(withMediaType: .video)[0].timeRange.duration.seconds - 33) < 0.05, "a late or unplugged camera still gives a file of full length (\(length(clipURL)) s)")
+let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: true)!, wavURL = dir0.appendingPathComponent("mic.wav")
+do {
+    let wav = try! Wav(wavURL, start: t0, format: pcm), b = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 4800)!
+    b.frameLength = 4800; for i in 0..<4800 { b.int16ChannelData![0][i] = 1000 }
+    for s in [-0.05, 0.05, 0.15, 1.0] { try! wav.add(b, at: t(s)) }         // begins before the start, then drops out
+    try! wav.finish(at: t(2))
+}
+let heard = try! AVAudioFile(forReading: wavURL, commonFormat: .pcmFormatInt16, interleaved: true), all = AVAudioPCMBuffer(pcmFormat: heard.processingFormat, frameCapacity: 96_000)!
+try! heard.read(into: all)
+func sound(_ s: Double) -> Int16 { all.int16ChannelData![0][Int(s * 48_000)] }
+check(heard.length == 96_000 && sound(0) == 1000 && sound(0.24) == 1000 && sound(0.5) == 0 && sound(1.05) == 1000 && sound(1.5) == 0, "sound stays in time across a gap")
+
+if CommandLine.arguments.dropFirst(2).first == "--all" {
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { print("skip   camera tests: this terminal has no camera access"); exit(failures == 0 ? 0 : 1) }
+    let seconds = Double(CommandLine.arguments.dropFirst(3).first ?? "") ?? 10
+    func wait(_ seconds: Double, _ until: () -> Bool = { false }) { let end = Date() + seconds; while Date() < end, !until() { RunLoop.main.run(until: Date() + 0.05) } }
+    func cpu() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
+    p.folder = dir0.path; p.multiGrid = true
+    let cam = Camera(), multi = MultiCam()
+    cam.watchDevices(); multi.devices(cam.cameras, cam.mics); multi.start()
+    wait(10) { !multi.feeds.isEmpty && multi.feeds.allSatisfy { $0.latest != nil } }; wait(2)
+    multi.toggle(); let c0 = cpu(); wait(seconds)
+    for f in multi.feeds { print("       ", f.device.localizedName, "|", multi.status[f.id] ?? "") }
+    print(String(format: "        CPU while recording: %.0f%% of one core", (cpu() - c0) / seconds * 100))
+    multi.toggle(); wait(20) { !multi.busy }
+    if let e = multi.error { print("        ", e) }
+    let files = multi.saved.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.fileSizeKey]) } ?? []
+    for f in files.sorted(by: { $0.path < $1.path }) {
+        let a = AVURLAsset(url: f), v = a.tracks(withMediaType: .video).first
+        print(String(format: "        %@: %.2f s, %.0fx%.0f, %.1f fps, %d audio, %.1f MB", f.lastPathComponent, length(f), v?.naturalSize.width ?? 0, v?.naturalSize.height ?? 0, v?.nominalFrameRate ?? 0,
+                     a.tracks(withMediaType: .audio).count, Double((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) / 1e6))
+    }
+    let lengths = files.map(length)
+    check(files.count >= multi.feeds.count && lengths.allSatisfy { abs($0 - seconds) < 0.5 }, "every camera has a file")
+    check((lengths.max() ?? 1) - (lengths.min() ?? 0) < 0.1, "all files have the same length")
+    multi.stop(); wait(2)
+    exit(failures == 0 ? 0 : 1)
+}
+
 guard let name = CommandLine.arguments.dropFirst(2).first else { exit(failures == 0 ? 0 : 1) }
 guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { print("skip   camera tests: this terminal has no camera access"); exit(failures == 0 ? 0 : 1) }
 let dir = CommandLine.arguments[1]
