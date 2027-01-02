@@ -127,6 +127,16 @@ let start = Date()
 cam.start(); wait(15) { cam.session.isRunning }
 check(cam.session.isRunning, String(format: "camera starts (%.2fs)", Date().timeIntervalSince(start)))
 wait(1.5)
+func fail() { NotificationCenter.default.post(name: AVCaptureSession.runtimeErrorNotification, object: cam.session, userInfo: [AVCaptureSessionErrorKey: NSError(domain: AVFoundationErrorDomain, code: -11800)]) }
+fail(); wait(2)
+check(cam.error == nil && cam.session.isRunning, "a passing camera error is not shown")
+cam.session.stopRunning(); fail(); wait(6) { cam.session.isRunning }
+check(cam.error == nil && cam.session.isRunning, "a stopped camera starts again")
+if let other = cam.cameras.first(where: { $0.uniqueID != d.uniqueID && $0.transportType == d.transportType }) {
+    cam.error = "old error"; p.camera = other.uniqueID; cam.start(); wait(8) { cam.error == nil }
+    check(cam.error == nil, "changing the camera clears its error")
+    p.camera = d.uniqueID; cam.start(); wait(3)
+}
 cam.snap(); wait(15) { cam.saved != nil }
 check(cam.saved != nil, "snap saved \(cam.saved?.lastPathComponent ?? cam.error ?? "")")
 for (rotation, flip) in [(0, false), (90, false), (90, true), (180, true)] {
