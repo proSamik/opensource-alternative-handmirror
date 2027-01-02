@@ -10,6 +10,18 @@ final class MirrorPanel: NSPanel {
     override func rightMouseDown(with e: NSEvent) { showMenu() }
 }
 
+/// A menu item that runs a closure.
+final class Choice: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, on: Bool = false, enabled: Bool = true, key: String = "", run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(go), keyEquivalent: key)
+        target = self; state = on ? .on : .off; isEnabled = enabled
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func go() { run() }
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let cam = Camera(), multi = MultiCam(), p = Prefs.shared
     private var item: NSStatusItem?, panel: MirrorPanel?, notch: NSPanel?, settings: NSWindow?, studio: NSWindow?
@@ -17,6 +29,7 @@ final class MirrorPanel: NSPanel {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         p.reopenFolder()
+        NSApp.mainMenu = shortcuts()
         cam.watchDevices()
         cam.onRecordingEnd = { [weak self] in if self?.quitting == true { NSApp.reply(toApplicationShouldTerminate: true) } }
         apply()
@@ -27,6 +40,16 @@ final class MirrorPanel: NSPanel {
         cam.$aspect.removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.place() }.store(in: &bag)
         cam.$cameras.combineLatest(cam.$mics).receive(on: RunLoop.main).sink { [weak self] in self?.multi.devices($0, $1) }.store(in: &bag)
         if !UserDefaults.standard.bool(forKey: "launched") { UserDefaults.standard.set(true, forKey: "launched"); showWhenPlaced() }
+    }
+
+    /// A menu bar app shows no main menu, but macOS still looks for ⌘Q, ⌘W and ⌘, in it.
+    private func shortcuts() -> NSMenu {
+        let main = NSMenu(), top = NSMenuItem(), app = NSMenu()
+        app.addItem(Choice("Settings…", key: ",") { [weak self] in self?.openSettings() })
+        app.addItem(Choice("Close", key: "w") { (NSApp.currentEvent?.window ?? NSApp.keyWindow)?.close() })
+        app.addItem(Choice("Quit Eagle Mirror", key: "q") { NSApp.terminate(nil) })
+        top.submenu = app; main.addItem(top)
+        return main
     }
 
     /// The first time, waits up to 3 seconds for macOS to put the icon in the menu bar, so the mirror opens below it.
@@ -118,13 +141,34 @@ final class MirrorPanel: NSPanel {
         guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true else { return toggle(from: item?.button?.window?.frame) }
         item?.menu = menu(); item?.button?.performClick(nil); item?.menu = nil
     }
+    /// For the gear button, a right-click and the menu bar icon. Made with AppKit, because a SwiftUI menu drops the slider as soon as a setting changes.
     private func menu() -> NSMenu {
-        let menu = NSHostingMenu(rootView: MirrorMenu(cam: cam, openMulti: { [weak self] in self?.openMulti() }, openSettings: { [weak self] in self?.openSettings() }))
-        menu.update()
+        let menu = NSMenu(), idle = cam.recordingSince == nil
+        menu.autoenablesItems = false
+        func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""), m = NSMenu()
+            m.autoenablesItems = false; m.items = items; i.submenu = m
+            return i
+        }
+        let now = p.camera == "" ? cam.pick()?.uniqueID : p.camera
+        var cameras = cam.cameras.map { d in Choice(d.localizedName, on: d.uniqueID == now, enabled: idle) { [p] in p.camera = d.uniqueID } }
+        if cameras.isEmpty { cameras = [Choice("No camera found", enabled: false) {}] }
+        else if !cam.cameras.contains(where: { $0.uniqueID == now }) { cameras.append(Choice("Last Camera (not connected)", on: true, enabled: false) {}) }
+        let mics = [("System Default", ""), ("No Sound", "none")] + cam.mics.map { ($0.localizedName, $0.uniqueID) }
         let zoom = NSMenuItem(), slider = NSHostingView(rootView: ZoomSlider())
         slider.frame = NSRect(x: 0, y: 0, width: 240, height: 28); slider.autoresizingMask = .width
         zoom.view = slider
-        menu.insertItem(zoom, at: menu.items.firstIndex { $0.title == "Shape" }.map { $0 + 1 } ?? 0)
+        menu.items = [.sectionHeader(title: "Camera")] + cameras + [
+            .separator(),
+            sub("Microphone", mics.map { name, id in Choice(name, on: p.mic == id, enabled: idle) { [p] in p.mic = id } }),
+            .separator(),
+            Choice("Show as Window", on: p.window) { [p] in p.window.toggle() },
+            sub("Shape", Mask.allCases.map { m in Choice(m.rawValue, on: p.mask == m) { [p] in p.mask = m } }),
+            zoom,
+            .separator(),
+            Choice("Record Several Cameras…", enabled: idle) { [weak self] in self?.openMulti() },
+            Choice("Settings…") { [weak self] in self?.openSettings() },
+            Choice("Quit Eagle Mirror") { NSApp.terminate(nil) }]
         return menu
     }
     @objc private func notchClicked() { toggle(from: notch?.frame) }
