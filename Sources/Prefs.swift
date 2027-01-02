@@ -11,7 +11,6 @@ final class Prefs: ObservableObject {
     @AppStorage("window") var window = false            // false = drops down from the menu bar
     @AppStorage("position") var position = 2            // 3x3 grid, left to right, top to bottom
     @AppStorage("display") var display = ""
-    @AppStorage("lockAspect") var lockAspect = false
     @AppStorage("manual") var manual = false
     @AppStorage("inFront") var inFront = true
     @AppStorage("closeUnfocused") var closeUnfocused = false
