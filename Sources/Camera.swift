@@ -20,7 +20,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
     private let queue = DispatchQueue(label: "camera")
     private let photo = AVCapturePhotoOutput(), movie = AVCaptureMovieFileOutput()
     private var videoIn: AVCaptureDeviceInput?, audioIn: AVCaptureDeviceInput?
-    private var wanted = false, wantsMic = false, starting = false
+    private var wanted = false, wantsMic = false, starting = false, recovering = false, tries = 0
     private let p = Prefs.shared
     private lazy var videoSearch = AVCaptureDevice.DiscoverySession(
         deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified)
@@ -36,7 +36,24 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
             }
         }
         NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] n in
-            self?.error = (n.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription
+            self?.recover((n.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription)
+        }
+    }
+    /// Most camera errors pass, for example when another app takes the camera for a moment. Starts it again up to three times before saying anything.
+    private func recover(_ text: String?) {
+        guard wanted, !recovering else { return }
+        recovering = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+            recovering = false
+            guard wanted else { return }
+            tries += 1
+            queue.async { [self] in
+                if !session.isRunning { session.startRunning() }
+                let ok = session.isRunning
+                DispatchQueue.main.async { [self] in
+                    if ok { tries = 0 } else if tries < 3 { recover(text) } else { error = "\(device?.localizedName ?? "The camera") stopped. Choose it again or try another camera." }
+                }
+            }
         }
     }
     private func refresh() { cameras = videoSearch.devices; mics = micSearch.devices }
@@ -83,6 +100,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         let run = wanted
         queue.async { [self] in
             var camError: Error?, micError: Error?
+            let newCamera = videoIn?.device.uniqueID != cam?.uniqueID
             // Even an empty reconfigure interrupts captures, so do it only when a device changed.
             if videoIn?.device.uniqueID != cam?.uniqueID || audioIn?.device.uniqueID != mic?.uniqueID {
                 session.beginConfiguration()
@@ -94,6 +112,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
             let size = cam.map { CMVideoFormatDescriptionGetDimensions($0.activeFormat.formatDescription) }
             DispatchQueue.main.async {
                 self.setup += 1
+                if newCamera, cam != nil { self.error = nil; self.tries = 0 }       // an error belongs to the camera that had it
                 if let e = camError ?? micError { self.error = e.localizedDescription }
                 if let size, size.height > 0 { self.aspect = CGFloat(size.width) / CGFloat(size.height) }
                 then()
