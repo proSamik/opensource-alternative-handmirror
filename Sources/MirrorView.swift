@@ -175,11 +175,10 @@ struct CameraPicker: View {
     @ObservedObject var cam: Camera
     @ObservedObject var p = Prefs.shared
     var body: some View {
-        // Before a camera has been chosen, the one in use is shown as selected.
-        Picker("Camera", selection: Binding { p.camera == "" ? cam.pick()?.uniqueID ?? "" : p.camera } set: { p.camera = $0 }) {
-            if cam.cameras.isEmpty, p.camera == "" { Text("No camera found").tag("") }
+        // Shows the camera in use, also while the one chosen last is not connected.
+        Picker("Camera", selection: Binding { cam.pick()?.uniqueID ?? "" } set: { p.camera = $0 }) {
+            if cam.cameras.isEmpty { Text("No camera found").tag("") }
             ForEach(cam.cameras, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
-            if p.camera != "", !cam.cameras.contains(where: { $0.uniqueID == p.camera }) { Text("Last Camera (not connected)").tag(p.camera) }
         }.disabled(cam.recordingSince != nil)
     }
 }
