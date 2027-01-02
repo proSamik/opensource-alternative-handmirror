@@ -51,13 +51,28 @@ Check how you look before a call with one click in the menu bar or on the notch,
 - **Mirror:** one click in the menu bar, or a click on the notch. It stays open until you click again. The camera is on only while the mirror is open
 - **Cameras and microphones:** built-in, USB, virtual and iPhone (Continuity Camera)
 - **Popover or window:** nine positions, any display, manual position, locked aspect ratio, keep in front, and a button that fills the screen
-- **Mask:** default, square or circle, with 1× to 3× zoom and rotation
+- **Mask:** default, square or circle, with rotation and a 1× to 3× zoom slider in the menu
 - **Snaps:** optional photo frame and handwritten date
 - **Quick recorder:** `.mov` with the microphone you choose, or no sound. A live level next to the timer shows that you can be heard
+- **Record several cameras at once:** every camera in its own original file, one microphone, and an optional grid video. Each camera has its own quality setting. See [below](#record-several-cameras)
 - **One place for everything:** snaps and recordings go to `Pictures/Eagle Mirror`, another folder you choose, or your Photo Library
 - **Mic check:** live level, always or only on hover
 - **Reactions:** buttons for the macOS hearts, balloons, confetti and more, on cameras that support them
-- **Icons:** ten menu bar icons, two Dock icons, or hide the menu bar icon and use only the notch
+- **Icons:** ten menu bar icons, two Dock icons, move the icon to either end of the menu bar, or hide it and use only the notch
+
+## Record several cameras
+
+Choose **Record Several Cameras…** in the menu, or **Settings, Window, Advanced**. Built-in, USB, iPhone and virtual cameras (such as OBS) all show up, and one button records them together. You get a folder with:
+
+- one `.mov` per camera in its full size, such as `LG Smart Cam.mov`
+- `Microphone.wav`, uncompressed
+- `Grid.mov` with all cameras in one picture and sound, if you turn it on
+
+All files start and end at the same moment, so they line up in a video editor without syncing. USB cameras can still show things a few frames late, so clap once at the start if you need an exact match.
+
+Pictures go from the camera to the Mac's hardware video encoder (HEVC) without being copied, and Metal draws the preview and the grid. Two 1080p cameras with the grid use about 30% of one CPU core on a MacBook Air M2.
+
+An iPhone has to be locked and still to send its picture. The window tells you when a camera stops sending.
 
 ## Install
 
@@ -91,6 +106,8 @@ Measured on a MacBook Air M2 with 24 GB of memory: about 15 MB of memory with th
 ./test.sh                        # checks how snaps are drawn
 ./test.sh "OBS Virtual Camera"   # also takes a snap and short recordings with that camera, then deletes them
 ```
+
+`./test.sh --all 10` records 10 seconds with every connected camera and the microphone, checks that the files line up, then deletes them.
 
 ## More apps
 
