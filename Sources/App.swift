@@ -151,10 +151,9 @@ final class Choice: NSMenuItem {
             m.autoenablesItems = false; m.items = items; i.submenu = m
             return i
         }
-        let now = p.camera == "" ? cam.pick()?.uniqueID : p.camera
+        let now = cam.pick()?.uniqueID       // the one in the preview, also while the camera chosen last is not connected
         var cameras = cam.cameras.map { d in Choice(d.localizedName, on: d.uniqueID == now, enabled: idle) { [p] in p.camera = d.uniqueID } }
         if cameras.isEmpty { cameras = [Choice("No camera found", enabled: false) {}] }
-        else if !cam.cameras.contains(where: { $0.uniqueID == now }) { cameras.append(Choice("Last Camera (not connected)", on: true, enabled: false) {}) }
         let mics = [("System Default", ""), ("No Sound", "none")] + cam.mics.map { ($0.localizedName, $0.uniqueID) }
         let zoom = NSMenuItem()
         zoom.view = ZoomMenu()
