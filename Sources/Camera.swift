@@ -4,7 +4,7 @@ import Photos
 import UniformTypeIdentifiers
 
 /// Owns the capture session. It runs only while the mirror is open or a recording is in progress.
-final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, AVCaptureFileOutputRecordingDelegate {
+final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, AVCaptureFileOutputRecordingDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
     @Published var cameras: [AVCaptureDevice] = []
     @Published var mics: [AVCaptureDevice] = []
@@ -18,7 +18,8 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
     var onRecordingEnd: () -> Void = {}
 
     private let queue = DispatchQueue(label: "camera")
-    private let photo = AVCapturePhotoOutput(), movie = AVCaptureMovieFileOutput()
+    private let photo = AVCapturePhotoOutput(), movie = AVCaptureMovieFileOutput(), frames = AVCaptureVideoDataOutput()
+    private var locked: AVCaptureDevice?, using: Quality?, looked = Date.distantPast         // only on `queue`
     private var videoIn: AVCaptureDeviceInput?, audioIn: AVCaptureDeviceInput?
     private var wanted = false, wantsMic = false, starting = false, recovering = false, tries = 0
     private let p = Prefs.shared
@@ -73,7 +74,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
     func stop() {
         wanted = false
         guard recordingSince == nil, !starting else { return }
-        queue.async { self.session.stopRunning() }
+        queue.async { self.session.stopRunning(); self.unlock() }
     }
 
     /// Turns the microphone on for the level meter or a recording. Asks for permission the first time.
@@ -91,23 +92,38 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
             ?? AVCaptureDevice.default(for: .video) ?? cameras.first
     }
 
+    /// The quality chosen for a camera, or the best widescreen one up to 1080p, which is plenty for a mirror.
+    func quality(_ d: AVCaptureDevice) -> Quality? {
+        let all = d.qualities, id = p.quality[Prefs.key(d, among: cameras)]
+        return all.first { $0.id == id } ?? Quality.automatic(all, most: 1080)
+    }
+    func setQuality(_ d: AVCaptureDevice, _ id: String) { p.quality[Prefs.key(d, among: cameras)] = id; objectWillChange.send(); if wanted { configure() } }
+    private func unlock() { locked?.unlockForConfiguration(); locked = nil; using = nil }
+
     private func configure(then: @escaping () -> Void = {}) {
         guard recordingSince == nil, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return then() }
         let cam = pick()
         let mic = wantsMic ? (mics.first { $0.uniqueID == p.mic } ?? AVCaptureDevice.default(for: .audio)) : nil
         device = cam
         if cam == nil { error = "No camera found" } else if error == "No camera found" { error = nil }
-        let run = wanted
+        let run = wanted, quality = cam.flatMap(quality), look = p.framing.auto && p.zoom > 1.01
         queue.async { [self] in
             var camError: Error?, micError: Error?
             let newCamera = videoIn?.device.uniqueID != cam?.uniqueID
             // Even an empty reconfigure interrupts captures, so do it only when a device changed.
-            if videoIn?.device.uniqueID != cam?.uniqueID || audioIn?.device.uniqueID != mic?.uniqueID {
+            if videoIn?.device.uniqueID != cam?.uniqueID || audioIn?.device.uniqueID != mic?.uniqueID || run && using != quality {
                 session.beginConfiguration()
+                if newCamera || using != quality { unlock() }
                 camError = swap(&videoIn, to: cam); micError = swap(&audioIn, to: mic)
-                for out in [photo, movie] as [AVCaptureOutput] where !session.outputs.contains(out) && session.canAddOutput(out) { session.addOutput(out) }
+                for out in [photo, movie, frames] as [AVCaptureOutput] where !session.outputs.contains(out) && session.canAddOutput(out) { session.addOutput(out) }
+                // The camera stays locked while it is on, or the session goes back to the first format in the camera's list.
+                if run, locked == nil, camError == nil, let cam, let quality {
+                    if (try? cam.lockForConfiguration()) != nil { locked = cam; cam.use(quality) }       // fails while another app holds the camera's settings
+                    using = quality
+                }
                 session.commitConfiguration()
             }
+            watch(look)
             if run, !session.isRunning { session.startRunning() }
             let size = cam.map { CMVideoFormatDescriptionGetDimensions($0.activeFormat.formatDescription) }
             DispatchQueue.main.async {
@@ -117,6 +133,26 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
                 if let size, size.height > 0 { self.aspect = CGFloat(size.width) / CGFloat(size.height) }
                 then()
             }
+        }
+    }
+
+    /// Pictures only pass through the app while it has a face to follow.
+    func watchFace() { let on = p.framing.auto && p.zoom > 1.01; queue.async { self.watch(on) } }
+    private func watch(_ on: Bool) {
+        guard let c = frames.connection(with: .video), c.isEnabled != on || frames.sampleBufferDelegate == nil else { return }
+        frames.alwaysDiscardsLateVideoFrames = true
+        frames.setSampleBufferDelegate(self, queue: queue)
+        if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = false }
+        c.isEnabled = on
+    }
+    func captureOutput(_ o: AVCaptureOutput, didOutput s: CMSampleBuffer, from c: AVCaptureConnection) {
+        guard let image = s.imageBuffer, Date().timeIntervalSince(looked) > 0.6 else { return }
+        looked = Date()
+        guard let face = Framing.face(in: image) else { return }
+        let size = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
+        DispatchQueue.main.async { [p] in
+            var f = p.framing
+            if f.auto, f.center(on: Snap.shown(face, size, rotation: p.rotation, mirrored: p.mirror, cut: p.mask != .normal)) { p.framing = f }
         }
     }
 
@@ -254,6 +290,14 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
 
 /// Turns a raw photo into what the mirror shows: rotated, zoomed, masked, and optionally framed and dated.
 enum Snap {
+    /// Where a point of the camera picture ends up in the mirror. Both in 0...1 from the top left.
+    static func shown(_ at: CGPoint, _ size: CGSize, rotation: Int, mirrored: Bool, cut: Bool) -> CGPoint {
+        let x = (at.x - 0.5) * size.width, y = (at.y - 0.5) * size.height
+        let (tx, ty) = rotation == 90 ? (-y, x) : rotation == 180 ? (-x, -y) : rotation == 270 ? (y, -x) : (x, y)
+        var box = rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
+        if cut { box = CGSize(width: min(box.width, box.height), height: min(box.width, box.height)) }
+        return CGPoint(x: (mirrored ? -tx : tx) / box.width + 0.5, y: ty / box.height + 0.5)
+    }
     static func render(_ image: CGImage, _ p: Prefs) -> CGImage? {
         let turned = p.rotation % 180 != 0
         let w = CGFloat(turned ? image.height : image.width), h = CGFloat(turned ? image.width : image.height)
@@ -270,7 +314,9 @@ enum Snap {
         case .square: ctx.addPath(CGPath(roundedRect: rect, cornerWidth: side * 0.12, cornerHeight: side * 0.12, transform: nil)); ctx.clip()
         case .circle: ctx.addEllipse(in: rect); ctx.clip()
         }
-        ctx.translateBy(x: rect.midX, y: rect.midY)
+        // Left and right are as seen in the mirror, so they swap when only one of the two is flipped.
+        let f = p.framing, side2 = p.mirror == p.mirrorSaved ? f.x : -f.x
+        ctx.translateBy(x: rect.midX - side2 * rect.width * (f.zoom - 1) / 2, y: rect.midY + f.y * rect.height * (f.zoom - 1) / 2)
         ctx.rotate(by: -CGFloat(p.mirrorSaved ? -p.rotation : p.rotation) * .pi / 180)
         ctx.scaleBy(x: p.zoom, y: p.zoom)
         ctx.interpolationQuality = .high
