@@ -37,6 +37,7 @@ check(modes.first?.label == "4K, 15 fps" && !modes.contains { $0.width == 320 } 
 check(Quality.automatic(modes)?.label == "1080p, 30 fps", "automatic quality prefers smooth over large")
 check(Quality.automatic(Quality.list([(1920, 1080, 60, 60)]))?.fps == 60, "a camera with one fixed rate keeps it")
 check(MultiCam.names([("a", "Cam"), ("b", "Cam"), ("c", "Grid"), ("d", "A/B")]) == ["a": "Cam", "b": "Cam 2", "c": "Grid 2", "d": "A-B"], "file names are safe and never repeat")
+check(MultiCam.key("LG", "port 1", among: ["LG", "Mac"]) == MultiCam.key("LG", "port 2", among: ["LG"]) && MultiCam.key("LG", "1", among: ["LG", "LG"]) != MultiCam.key("LG", "2", among: ["LG", "LG"]), "a camera keeps its settings in another port")
 check((1...9).allSatisfy { n in let t = Mosaic.tiles(n); return t.count == n && t.allSatisfy { $0.minX > -0.001 && $0.maxX < 1.001 && $0.maxY < 1.001 } } && Mosaic.tiles(3)[2].midX == 0.5, "tiles")
 func buffer(_ format: OSType, _ fill: (CVPixelBuffer) -> Void) -> CVPixelBuffer {
     var b: CVPixelBuffer?
