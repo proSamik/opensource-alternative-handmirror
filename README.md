@@ -31,6 +31,9 @@ Check how you look before a call with one click in the menu bar or on the notch,
 
 <table>
   <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/images/multicam.png" width="840" alt="The Record Several Cameras window with four cameras at once: front, side, close-up and desk, each with its own quality and zoom"><br><sub>Several cameras at once: front, side, close-up and desk</sub></td>
+  </tr>
+  <tr>
     <td align="center" valign="top"><img src="docs/images/mirror.png" height="260" alt="The mirror window with close, full screen, settings, snap and record buttons"><br><sub>The mirror</sub></td>
     <td align="center" valign="top"><img src="docs/images/recording.png" height="260" alt="The mirror while recording, with a timer, the microphone level and a stop button"><br><sub>Recording</sub></td>
   </tr>
@@ -44,7 +47,7 @@ Check how you look before a call with one click in the menu bar or on the notch,
   </tr>
 </table>
 
-<sub>Real app windows. A picture of the app's eagle stands in for the camera.</sub>
+<sub>Real app windows. AI-generated pictures stand in for the cameras.</sub>
 
 ## Features
 
