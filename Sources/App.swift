@@ -157,7 +157,7 @@ final class Choice: NSMenuItem {
         else if !cam.cameras.contains(where: { $0.uniqueID == now }) { cameras.append(Choice("Last Camera (not connected)", on: true, enabled: false) {}) }
         let mics = [("System Default", ""), ("No Sound", "none")] + cam.mics.map { ($0.localizedName, $0.uniqueID) }
         let zoom = NSMenuItem()
-        zoom.view = FramingMenu()
+        zoom.view = ZoomMenu()
         var quality: [NSMenuItem] = []
         if let d = cam.pick() {
             let list = d.qualities, chosen = cam.quality(d), saved = p.quality[Prefs.key(d, among: cam.cameras)] ?? "", auto = !list.contains { $0.id == saved }
