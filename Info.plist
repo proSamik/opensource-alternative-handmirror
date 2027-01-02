@@ -5,8 +5,8 @@
 <key>CFBundleExecutable</key><string>Eagle Mirror</string>
 <key>CFBundleIdentifier</key><string>com.prosamik.eaglemirror</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1.0</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
