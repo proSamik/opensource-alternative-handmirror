@@ -35,13 +35,20 @@
 > • Opens from the menu bar, or with a click on the notch
 > • Works with built-in, USB and virtual cameras, and with iPhone through Continuity Camera
 > • Popover or window, in nine positions, on any display
-> • Default, square or circle shape, with zoom and rotation
+> • Default, square or circle shape, with rotation
+> • Digital zoom that can keep your face in the center
+> • Choose 4K, 1080p and the other sizes your camera offers
 >
 > SNAPS AND VIDEO
 > • Take a snap, with an optional photo frame and date
 > • Save everything to one folder, or to Photos
 > • Record video with the microphone you choose, or without sound
 > • See your microphone level while you record
+>
+> RECORD SEVERAL CAMERAS
+> • Record all your cameras together with one button, each in its own file
+> • Quality, zoom and position for every camera
+> • One microphone, and an optional video with all cameras in a grid
 >
 > SOUND CHECK
 > • A live level shows whether your microphone is working
@@ -53,6 +60,14 @@
 > Eagle Mirror is open source.
 
 Do not name other apps in the listing. Apple rejects that.
+
+**What's new in 1.2.0:**
+
+> • Record several cameras at once, each in its own file
+> • Choose the quality of each camera, such as 4K or 1080p
+> • Zoom presets, exact zoom, and a picture that keeps your face in the center
+> • Drag the window by its top edge
+> • Recordings start reliably on a busy Mac
 
 **Screenshots:** `docs/app-store/`, 2880 × 1800, in order.
 
