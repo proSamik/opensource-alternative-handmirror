@@ -16,7 +16,7 @@ struct Preview: NSViewRepresentable {
             video.session = s
             video.videoGravity = .resizeAspectFill
             layer?.addSublayer(video)
-            // SwiftUI does not redraw while a menu is open, and the zoom slider is in one.
+            // SwiftUI does not redraw while a menu is open, and the zoom presets are in one.
             watcher = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.follow() }
         }
         deinit { if let watcher { NotificationCenter.default.removeObserver(watcher) } }
