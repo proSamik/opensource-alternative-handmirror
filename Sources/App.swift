@@ -87,6 +87,7 @@ final class Choice: NSMenuItem {
         }
         item?.button?.image = barImage(p.barIcon) ?? barImage("camera")
         updateNotch(hasNotch)
+        cam.watchFace()
 
         let policy: NSApplication.ActivationPolicy = p.dock ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
@@ -155,16 +156,24 @@ final class Choice: NSMenuItem {
         if cameras.isEmpty { cameras = [Choice("No camera found", enabled: false) {}] }
         else if !cam.cameras.contains(where: { $0.uniqueID == now }) { cameras.append(Choice("Last Camera (not connected)", on: true, enabled: false) {}) }
         let mics = [("System Default", ""), ("No Sound", "none")] + cam.mics.map { ($0.localizedName, $0.uniqueID) }
-        let zoom = NSMenuItem(), slider = NSHostingView(rootView: ZoomSlider())
-        slider.frame = NSRect(x: 0, y: 0, width: 240, height: 28); slider.autoresizingMask = .width
-        zoom.view = slider
+        let zoom = NSMenuItem()
+        zoom.view = FramingMenu()
+        var quality: [NSMenuItem] = []
+        if let d = cam.pick() {
+            let list = d.qualities, chosen = cam.quality(d), saved = p.quality[Prefs.key(d, among: cam.cameras)] ?? "", auto = !list.contains { $0.id == saved }
+            quality = [Choice("Automatic" + (Quality.automatic(list, most: 1080).map { " (\($0.label))" } ?? ""), on: auto, enabled: idle) { [cam] in cam.setQuality(d, "") }, .separator()]
+                + list.map { q in Choice(q.label, on: !auto && q == chosen, enabled: idle) { [cam] in cam.setQuality(d, q.id) } }
+        }
         menu.items = [.sectionHeader(title: "Camera")] + cameras + [
             .separator(),
+            sub("Quality", quality),
             sub("Microphone", mics.map { name, id in Choice(name, on: p.mic == id, enabled: idle) { [p] in p.mic = id } }),
             .separator(),
             Choice("Show as Window", on: p.window) { [p] in p.window.toggle() },
             sub("Shape", Mask.allCases.map { m in Choice(m.rawValue, on: p.mask == m) { [p] in p.mask = m } }),
+            .separator(),
             zoom,
+            Choice("Center on My Face", on: p.framing.auto) { [p] in p.framing.auto.toggle() },
             .separator(),
             Choice("Record Several Cameras…", enabled: idle) { [weak self] in self?.openMulti() },
             Choice("Settings…") { [weak self] in self?.openSettings() },
@@ -236,7 +245,6 @@ final class Choice: NSMenuItem {
         placing = true; defer { placing = false }
         let ratio = p.mask != .normal ? 1 : p.rotation % 180 != 0 ? 1 / cam.aspect : cam.aspect
         w.level = !p.window || p.inFront ? .floating : .normal
-        w.isMovableByWindowBackground = p.window
         w.styleMask = p.window ? [.borderless, .resizable, .nonactivatingPanel] : [.borderless, .nonactivatingPanel]
         w.contentAspectRatio = NSSize(width: ratio, height: 1)      // always the camera's shape, so the picture is never cropped
 
@@ -274,6 +282,8 @@ final class Choice: NSMenuItem {
     func windowDidResize(_ n: Notification) { remember(n) }
     private func remember(_ n: Notification) {
         guard let w = n.object as? NSWindow, w === panel, w.isVisible, p.window, !placing else { return }
+        // Moved by hand, so it stays there. Nothing has to be placed again for that.
+        if !p.manual, NSEvent.pressedMouseButtons & 1 == 1 { p.manual = true; applied = key }
         p.frame = NSStringFromRect(w.frame)
     }
     func windowDidResignKey(_ n: Notification) {
@@ -294,7 +304,8 @@ final class Choice: NSMenuItem {
         if panel?.isVisible == true { hide() }
         if studio == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: MultiView(cam: cam, multi: multi)))
-            w.title = "Record Several Cameras"
+            w.title = MultiView.title
+            w.collectionBehavior = [.fullScreenPrimary]
             w.setContentSize(NSSize(width: 1000, height: 560))
             w.isReleasedWhenClosed = false
             w.delegate = self
