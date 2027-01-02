@@ -90,7 +90,7 @@ final class MirrorPanel: NSPanel {
         return image
     }
     private var key: String {
-        "\(p.camera)|\(p.mic)|\(p.micCheck)|\(p.window)|\(p.position)|\(p.display)|\(p.manual)|\(p.lockAspect)|\(p.mask)|\(p.rotation)|\(p.inFront)|\(NSScreen.screens.map(\.frame))"
+        "\(p.camera)|\(p.mic)|\(p.micCheck)|\(p.window)|\(p.position)|\(p.display)|\(p.manual)|\(p.mask)|\(p.rotation)|\(p.inFront)|\(NSScreen.screens.map(\.frame))"
     }
 
     private func updateNotch(_ on: Bool) {
@@ -194,13 +194,13 @@ final class MirrorPanel: NSPanel {
         w.level = !p.window || p.inFront ? .floating : .normal
         w.isMovableByWindowBackground = p.window
         w.styleMask = p.window ? [.borderless, .resizable, .nonactivatingPanel] : [.borderless, .nonactivatingPanel]
-        if p.window && (p.lockAspect || p.mask != .normal) { w.contentAspectRatio = NSSize(width: ratio, height: 1) } else { w.resizeIncrements = NSSize(width: 1, height: 1) }
+        w.contentAspectRatio = NSSize(width: ratio, height: 1)      // always the camera's shape, so the picture is never cropped
 
         let old = NSRectFromString(p.frame)
         var size = NSSize(width: ratio >= 1 ? 400 : 400 * ratio, height: ratio >= 1 ? 400 / ratio : 400)
         if p.window {
             size = old.width > 100 ? old.size : NSSize(width: size.width * 1.6, height: size.height * 1.6)
-            if p.lockAspect || p.mask != .normal { size.height = size.width / ratio }
+            size.height = size.width / ratio
         }
         let screen = screen(), area = screen.visibleFrame
         if size.width > area.width || size.height > area.height {
