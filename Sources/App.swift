@@ -6,11 +6,13 @@ import SwiftUI
 final class MirrorPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }       // Esc
+    var showMenu: () -> Void = {}
+    override func rightMouseDown(with e: NSEvent) { showMenu() }
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let cam = Camera(), p = Prefs.shared
-    private var item: NSStatusItem?, panel: MirrorPanel?, notch: NSPanel?, settings: NSWindow?
+    let cam = Camera(), multi = MultiCam(), p = Prefs.shared
+    private var item: NSStatusItem?, panel: MirrorPanel?, notch: NSPanel?, settings: NSWindow?, studio: NSWindow?
     private var hidAt = Date.distantPast, applied = "", placing = false, quitting = false, bag: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -23,6 +25,7 @@ final class MirrorPanel: NSPanel {
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.apply() }.store(in: &bag)
         cam.$aspect.removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.place() }.store(in: &bag)
+        cam.$cameras.combineLatest(cam.$mics).receive(on: RunLoop.main).sink { [weak self] in self?.multi.devices($0, $1) }.store(in: &bag)
         if !UserDefaults.standard.bool(forKey: "launched") { UserDefaults.standard.set(true, forKey: "launched"); showWhenPlaced() }
     }
 
@@ -37,6 +40,7 @@ final class MirrorPanel: NSPanel {
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool { openSettings(); return false }
 
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        if multi.busy { multi.finish { NSApp.reply(toApplicationShouldTerminate: true) }; return .terminateLater }
         guard cam.recordingSince != nil else { return .terminateNow }
         quitting = true
         cam.toggleRecording()           // finish writing the movie before quitting
@@ -53,6 +57,7 @@ final class MirrorPanel: NSPanel {
             if let i = item { NSStatusBar.system.removeStatusItem(i); item = nil }
         } else if item == nil {
             item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)       // wide symbols need more than a square
+            item?.autosaveName = "icon"         // without a name macOS forgets where the icon was
             item?.button?.target = self
             item?.button?.action = #selector(clicked)
             item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -68,6 +73,12 @@ final class MirrorPanel: NSPanel {
         guard key != applied else { return }
         applied = key
         if panel?.isVisible == true { place(); startCamera() }
+    }
+    /// macOS keeps the distance from the right end of the menu bar under this key, and reads it when the icon is made.
+    private func moveIcon(right: Bool) {
+        if let i = item { NSStatusBar.system.removeStatusItem(i); item = nil }
+        UserDefaults.standard.set(right ? 1 : 10_000, forKey: "NSStatusItem Preferred Position icon")
+        apply()
     }
     /// The menu bar trims a plain symbol to its text height, which cuts off the top and bottom. A redrawn one is shown whole.
     private func barImage(_ name: String) -> NSImage? {
@@ -105,13 +116,22 @@ final class MirrorPanel: NSPanel {
 
     @objc private func clicked() {
         guard NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true else { return toggle(from: item?.button?.window?.frame) }
-        let menu = NSHostingMenu(rootView: MirrorMenu(cam: cam, openSettings: { [weak self] in self?.openSettings() }))
-        item?.menu = menu; item?.button?.performClick(nil); item?.menu = nil
+        item?.menu = menu(); item?.button?.performClick(nil); item?.menu = nil
+    }
+    private func menu() -> NSMenu {
+        let menu = NSHostingMenu(rootView: MirrorMenu(cam: cam, openMulti: { [weak self] in self?.openMulti() }, openSettings: { [weak self] in self?.openSettings() }))
+        menu.update()
+        let zoom = NSMenuItem(), slider = NSHostingView(rootView: ZoomSlider())
+        slider.frame = NSRect(x: 0, y: 0, width: 240, height: 28); slider.autoresizingMask = .width
+        zoom.view = slider
+        menu.insertItem(zoom, at: menu.items.firstIndex { $0.title == "Shape" }.map { $0 + 1 } ?? 0)
+        return menu
     }
     @objc private func notchClicked() { toggle(from: notch?.frame) }
 
     private var anchor: NSRect?
     private func toggle(from rect: NSRect?) {
+        if studio?.isVisible == true { return openMulti() }         // the mirror would change the quality of a camera in use there
         if panel?.isVisible == true { return hide() }
         // The click that closed the mirror by taking focus away must not open it again.
         guard Date().timeIntervalSince(hidAt) > 0.3 else { return }
@@ -127,10 +147,11 @@ final class MirrorPanel: NSPanel {
             w.backgroundColor = .clear; w.isOpaque = false; w.hasShadow = true
             w.hidesOnDeactivate = false
             w.title = "Eagle Mirror"
+            w.showMenu = { [weak self] in self?.popUpMenu() }
             w.minSize = NSSize(width: 160, height: 120)
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             w.delegate = self
-            let host = NSHostingView(rootView: MirrorView(cam: cam, close: { [weak self] in self?.hide() }, expand: { [weak self] in self?.expand() }, openSettings: { [weak self] in self?.openSettings() }))
+            let host = NSHostingView(rootView: MirrorView(cam: cam, close: { [weak self] in self?.hide() }, expand: { [weak self] in self?.expand() }, showMenu: { [weak self] in self?.popUpMenu() }))
             host.sizingOptions = []
             w.contentView = host
             panel = w
@@ -139,6 +160,7 @@ final class MirrorPanel: NSPanel {
         startCamera()
         panel?.makeKeyAndOrderFront(nil)
     }
+    private func popUpMenu() { menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
     private func startCamera() {
         cam.start()
         cam.useMic(p.micCheck && p.mic != "none")
@@ -158,6 +180,7 @@ final class MirrorPanel: NSPanel {
         placing = false
     }
     func windowWillClose(_ n: Notification) {
+        if n.object as? NSWindow === studio { return multi.stop() }
         guard n.object as? NSWindow === panel else { return }
         hidAt = Date()
         if cam.recordingSince != nil { cam.toggleRecording() }      // closing ends the recording and saves it
@@ -217,9 +240,31 @@ final class MirrorPanel: NSPanel {
         DispatchQueue.main.async { if NSApp.keyWindow == nil, self.cam.recordingSince == nil { self.hide() } }
     }
 
+    func windowDidChangeOcclusionState(_ n: Notification) {
+        if let studio, n.object as? NSWindow === studio { multi.visible = studio.occlusionState.contains(.visible) }
+    }
+
+    /// The window for recording several cameras. The mirror closes first, because both would use the same camera.
+    func openMulti() {
+        guard cam.recordingSince == nil else { return }
+        if panel?.isVisible == true { hide() }
+        if studio == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: MultiView(cam: cam, multi: multi)))
+            w.title = "Record Several Cameras"
+            w.setContentSize(NSSize(width: 1000, height: 560))
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.center()
+            studio = w
+        }
+        if studio?.isVisible != true { multi.start() }
+        NSApp.activate(ignoringOtherApps: true)
+        studio?.makeKeyAndOrderFront(nil)
+    }
+
     func openSettings() {
         if settings == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(cam: cam)))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(cam: cam, openMulti: { [weak self] in self?.openMulti() }, moveIcon: { [weak self] in self?.moveIcon(right: $0) })))
             w.title = "Eagle Mirror Settings"
             w.setContentSize(NSSize(width: 700, height: 480))
             w.isReleasedWhenClosed = false
