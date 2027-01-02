@@ -21,7 +21,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
     private let photo = AVCapturePhotoOutput(), movie = AVCaptureMovieFileOutput(), frames = AVCaptureVideoDataOutput()
     private var locked: AVCaptureDevice?, using: Quality?, looked = Date.distantPast         // only on `queue`
     private var videoIn: AVCaptureDeviceInput?, audioIn: AVCaptureDeviceInput?
-    private var wanted = false, wantsMic = false, starting = false, recovering = false, tries = 0
+    private var wanted = false, wantsMic = false, starting = false, recovering = false, tries = 0, file: String?
     private let p = Prefs.shared
     private lazy var videoSearch = AVCaptureDevice.DiscoverySession(
         deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera], mediaType: .video, position: .unspecified)
@@ -260,16 +260,35 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         starting = true
         useMic(p.mic != "none") { [self] in
             guard wanted else { starting = false; return stop() }
-            guard let url = newFile("Recording", "mov") else { starting = false; return }
-            queue.async { [self] in
-                guard prepare(movie, rotate: true) else { return }
-                movie.startRecording(to: url, recordingDelegate: self)
+            record(again: true)
+        }
+    }
+    /// A very busy Mac can miss the start of a recording and never say so. The camera is then restarted for a second try.
+    private func record(again: Bool) {
+        guard let url = newFile("Recording", "mov") else { starting = false; return }
+        let name = url.lastPathComponent
+        file = name
+        queue.async { [self] in
+            guard prepare(movie, rotate: true) else { return }
+            movie.startRecording(to: url, recordingDelegate: self)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [self] in
+                guard starting, file == name else { return }
+                file = nil
+                queue.async { [self] in
+                    movie.stopRecording(); session.stopRunning()
+                    DispatchQueue.main.async { [self] in
+                        guard again, wanted else { starting = false; error = "The recording did not start. Try again."; return wanted ? start() : stop() }
+                        queue.async { self.session.startRunning() }
+                        record(again: false)
+                    }
+                }
             }
         }
     }
 
     func fileOutput(_ o: AVCaptureFileOutput, didStartRecordingTo url: URL, from c: [AVCaptureConnection]) {
         DispatchQueue.main.async { [self] in
+            guard url.lastPathComponent == file else { return }
             starting = false
             recordingSince = Date()
             if !wanted { movie.stopRecording() }        // the mirror was closed while the recording was starting
@@ -280,6 +299,7 @@ final class Camera: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, A
         // A full disk or unplugged camera reports an error but still leaves a playable file.
         let ok = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
         DispatchQueue.main.async { [self] in
+            guard url.lastPathComponent == file else { return }      // the try that never started. By name, because the path can come back spelled differently
             recordingSince = nil; starting = false
             if ok, p.toPhotos { moveToPhotos(url) } else if ok { saved = url } else { self.error = error?.localizedDescription }
             wanted ? useMic(p.micCheck && p.mic != "none") : stop()
