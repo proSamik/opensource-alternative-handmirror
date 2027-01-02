@@ -50,7 +50,7 @@ Check how you look before a call with one click in the menu bar or on the notch,
 
 - **Mirror:** one click in the menu bar, or a click on the notch. It stays open until you click again. The camera is on only while the mirror is open
 - **Cameras and microphones:** built-in, USB, virtual and iPhone (Continuity Camera)
-- **Popover or window:** nine positions, any display, manual position, locked aspect ratio, keep in front, and a button that fills the screen
+- **Popover or window:** nine positions, any display, manual position, always in the shape of the camera picture, keep in front, and a button that fills the screen
 - **Mask:** default, square or circle, with rotation and a 1× to 3× zoom slider in the menu
 - **Snaps:** optional photo frame and handwritten date
 - **Quick recorder:** `.mov` with the microphone you choose, or no sound. A live level next to the timer shows that you can be heard
