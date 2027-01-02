@@ -38,6 +38,13 @@ final class Prefs: ObservableObject {
     @AppStorage("dock") var dock = false
     @AppStorage("appIcon") var appIcon = 0
 
+    // Several cameras at once
+    @AppStorage("multiGrid") var multiGrid = false
+    /// Cameras turned on or off by hand, and the quality chosen for each, by unique ID.
+    var multi: [String: Bool] { get { stored("multi") } set { UserDefaults.standard.set(newValue, forKey: "multi") } }
+    var quality: [String: String] { get { stored("quality") } set { UserDefaults.standard.set(newValue, forKey: "quality") } }
+    private func stored<T>(_ key: String) -> [String: T] { UserDefaults.standard.dictionary(forKey: key) as? [String: T] ?? [:] }
+
     // MARK: Folder
     // The App Store version is sandboxed: access to a chosen folder ends when the app quits unless a bookmark is kept.
 
