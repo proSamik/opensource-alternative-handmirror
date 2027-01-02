@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Every setting, saved in UserDefaults.
@@ -17,6 +18,18 @@ final class Prefs: ObservableObject {
     @AppStorage("frame") var frame = ""                 // last window frame
     @AppStorage("mask") var mask = Mask.normal
     @AppStorage("zoom") var zoom = 1.0
+    @AppStorage("panX") private var panX = 0.0
+    @AppStorage("panY") private var panY = 0.0
+    @AppStorage("autoCenter") private var autoCenter = true
+    var framing: Framing {
+        get { Framing(zoom: zoom, x: panX, y: panY, auto: autoCenter) }
+        set {       // only what changed, because every write wakes the whole app
+            if zoom != newValue.zoom { zoom = newValue.zoom }
+            if panX != newValue.x { panX = newValue.x }
+            if panY != newValue.y { panY = newValue.y }
+            if autoCenter != newValue.auto { autoCenter = newValue.auto }
+        }
+    }
     @AppStorage("rotation") var rotation = 0            // clockwise turn of the unflipped picture: 0, 90, 180, 270
 
     @AppStorage("notch") var notch = false
@@ -39,9 +52,20 @@ final class Prefs: ObservableObject {
 
     // Several cameras at once
     @AppStorage("multiGrid") var multiGrid = false
-    /// Cameras turned on or off by hand, and the quality chosen for each, by camera name.
+    @AppStorage("multiZoom") var multiZoom = false      // camera files as zoomed, instead of the full original
+    /// Cameras turned on or off by hand, the quality chosen for each, and its zoom there, by camera name.
     var multi: [String: Bool] { get { stored("multi") } set { UserDefaults.standard.set(newValue, forKey: "multi") } }
     var quality: [String: String] { get { stored("quality") } set { UserDefaults.standard.set(newValue, forKey: "quality") } }
+    private var framings: [String: [Double]] { get { stored("framing") } set { UserDefaults.standard.set(newValue, forKey: "framing") } }
+    func framing(_ key: String) -> Framing {
+        guard let v = framings[key], v.count == 4 else { return Framing() }
+        return Framing(zoom: v[0], x: v[1], y: v[2], auto: v[3] == 1)
+    }
+    func setFraming(_ key: String, _ f: Framing) { framings[key] = [f.zoom, f.x, f.y, f.auto ? 1 : 0] }
+
+    /// Settings are kept by name, because a USB camera gets another ID in another port. Two of the same model use their IDs.
+    static func key(_ name: String, _ id: String, among names: [String]) -> String { names.filter { $0 == name }.count > 1 ? id : name }
+    static func key(_ d: AVCaptureDevice, among all: [AVCaptureDevice]) -> String { key(d.localizedName, d.uniqueID, among: all.map(\.localizedName)) }
     private func stored<T>(_ key: String) -> [String: T] { UserDefaults.standard.dictionary(forKey: key) as? [String: T] ?? [:] }
 
     // MARK: Folder
